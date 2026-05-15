@@ -65,3 +65,35 @@ func ConfigureTransportProxy(transport *http.Transport, proxyURL *url.URL) error
 		return fmt.Errorf("unsupported proxy scheme: %s", scheme)
 	}
 }
+
+// ConfigureTransportProxyChain 在 parent 非 nil 时把 transport 设为"经 parent 后再经 exit"
+// 的链式 dialer；parent 为 nil 时退化为单跳 ConfigureTransportProxy。
+//
+// 参数：
+//   - transport: 要配置的 http.Transport
+//   - parent: 翻墙代理 URL（链式跳板的第一跳）；nil 表示无链式
+//   - exit:   出口代理 URL（最终代理）；nil 且 parent 也 nil 时为直连
+//
+// 行为矩阵：
+//   - parent=nil, exit=nil  → 直连（transport 不变）
+//   - parent=nil, exit=set  → 单跳（等价于 ConfigureTransportProxy）
+//   - parent=set, exit=nil  → 仅经 parent（不暴露的边缘场景，保留兜底）
+//   - parent=set, exit=set  → 链式：transport.DialContext 接管，transport.Proxy 必须为 nil
+//
+// 链式启用时禁用 transport.Proxy 是关键——否则 Go 的 http 客户端会用 transport.Proxy
+// 走自带的单跳逻辑，跳过我们的 ChainDialer。
+func ConfigureTransportProxyChain(transport *http.Transport, parent, exit *url.URL) error {
+	if parent == nil {
+		return ConfigureTransportProxy(transport, exit)
+	}
+	if exit == nil {
+		return ConfigureTransportProxy(transport, parent)
+	}
+	dialer, err := ChainDialer(parent, exit)
+	if err != nil {
+		return err
+	}
+	transport.Proxy = nil
+	transport.DialContext = dialer.DialContext
+	return nil
+}
