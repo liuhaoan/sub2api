@@ -1,4 +1,4 @@
-//go:build unit
+//go:build unit || e2e
 
 package proxyutil
 
