@@ -12,8 +12,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"golang.org/x/sync/singleflight"
 )
+
+// ErrChainProxyIncomplete 表示开启代理但缺少必要字段（protocol/host/port）。
+var ErrChainProxyIncomplete = infraerrors.BadRequest("CHAIN_PROXY_INCOMPLETE", "chain proxy enabled but missing protocol/host/port")
 
 // ChainProxyConfig 翻墙代理链全局配置（从 settings 表读取，60s 进程内缓存）。
 type ChainProxyConfig struct {
@@ -144,4 +148,57 @@ func (s *SettingService) loadChainProxyFromDB(ctx context.Context) (*ChainProxyC
 		cfg.FpHash = hex.EncodeToString(sum[:])
 	}
 	return cfg, nil
+}
+
+// UpsertChainProxy 写入翻墙代理配置；clearPassword=true 时显式清空 password。
+// in.Password 非空字符串覆盖；空字符串 + clearPassword=false 表示"不修改"。
+// enabled=true 时 protocol/host/port 任一为空 → ErrChainProxyIncomplete，不写入。
+func (s *SettingService) UpsertChainProxy(ctx context.Context, in ChainProxyConfig, clearPassword bool) error {
+	if in.Enabled {
+		if in.Protocol == "" || in.Host == "" || in.Port <= 0 {
+			return ErrChainProxyIncomplete
+		}
+	}
+	updates := map[string]string{
+		SettingKeyChainProxyEnabled:  strconv.FormatBool(in.Enabled),
+		SettingKeyChainProxyProtocol: in.Protocol,
+		SettingKeyChainProxyHost:     in.Host,
+		SettingKeyChainProxyPort:     strconv.Itoa(in.Port),
+		SettingKeyChainProxyUsername: in.Username,
+	}
+	switch {
+	case clearPassword:
+		updates[SettingKeyChainProxyPassword] = ""
+	case in.Password != "":
+		updates[SettingKeyChainProxyPassword] = in.Password
+	}
+	if err := s.settingRepo.SetMultiple(ctx, updates); err != nil {
+		return err
+	}
+	s.InvalidateChainProxyCache()
+	return nil
+}
+
+// Recompute 把 ChainProxyConfig 内的 Protocol/Host/Port/Username/Password 字段
+// 合成 ParsedURL 与 FpHash；用于 test 端点把请求体的临时配置直接用于拨号测试。
+func (c *ChainProxyConfig) Recompute() {
+	c.ParsedURL = nil
+	c.FpHash = ""
+	if !c.Enabled || c.Protocol == "" || c.Host == "" || c.Port <= 0 {
+		return
+	}
+	u := &url.URL{
+		Scheme: c.Protocol,
+		Host:   net.JoinHostPort(c.Host, strconv.Itoa(c.Port)),
+	}
+	if c.Username != "" {
+		if c.Password != "" {
+			u.User = url.UserPassword(c.Username, c.Password)
+		} else {
+			u.User = url.User(c.Username)
+		}
+	}
+	c.ParsedURL = u
+	sum := sha1.Sum([]byte(u.String()))
+	c.FpHash = hex.EncodeToString(sum[:])
 }
