@@ -16,6 +16,7 @@ type Proxy struct {
 	Username  string
 	Password  string
 	Status    string
+	ViaChain  bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }

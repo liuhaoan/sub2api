@@ -105,6 +105,11 @@ func Status(v string) predicate.Proxy {
 	return predicate.Proxy(sql.FieldEQ(FieldStatus, v))
 }
 
+// ViaChain applies equality check predicate on the "via_chain" field. It's identical to ViaChainEQ.
+func ViaChain(v bool) predicate.Proxy {
+	return predicate.Proxy(sql.FieldEQ(FieldViaChain, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.Proxy {
 	return predicate.Proxy(sql.FieldEQ(FieldCreatedAt, v))
@@ -683,6 +688,16 @@ func StatusEqualFold(v string) predicate.Proxy {
 // StatusContainsFold applies the ContainsFold predicate on the "status" field.
 func StatusContainsFold(v string) predicate.Proxy {
 	return predicate.Proxy(sql.FieldContainsFold(FieldStatus, v))
+}
+
+// ViaChainEQ applies the EQ predicate on the "via_chain" field.
+func ViaChainEQ(v bool) predicate.Proxy {
+	return predicate.Proxy(sql.FieldEQ(FieldViaChain, v))
+}
+
+// ViaChainNEQ applies the NEQ predicate on the "via_chain" field.
+func ViaChainNEQ(v bool) predicate.Proxy {
+	return predicate.Proxy(sql.FieldNEQ(FieldViaChain, v))
 }
 
 // HasAccounts applies the HasEdge predicate on the "accounts" edge.
