@@ -13,7 +13,9 @@ package tlsfingerprint
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -361,6 +363,43 @@ func TestAllProfiles(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// captureDialer 是验证 WithParentDialer 是否真正被调用的 ContextDialer：
+// 记录拨号目标地址，然后立刻返回错误（我们不需要拨号成功，只需要确认 inner 被调用）
+type captureDialer struct {
+	gotAddr string
+}
+
+func (c *captureDialer) DialContext(_ context.Context, _ string, addr string) (net.Conn, error) {
+	c.gotAddr = addr
+	return nil, errors.New("captured, intentional fail")
+}
+
+func TestHTTPProxyDialer_WithParentDialer_UsesInnerForHopDial(t *testing.T) {
+	hopHost := "exit.example.com:8080"
+	hopURL, _ := url.Parse("http://" + hopHost)
+	cap := &captureDialer{}
+	d := NewHTTPProxyDialer(nil, hopURL, WithParentDialer(cap))
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, _ = d.DialTLSContext(ctx, "tcp", "target.example.com:443")
+	if cap.gotAddr != hopHost {
+		t.Fatalf("inner dialer 应被用来连 hop=%q，实际收到 %q", hopHost, cap.gotAddr)
+	}
+}
+
+func TestSOCKS5ProxyDialer_WithParentDialer_UsesInnerForHopDial(t *testing.T) {
+	hopHost := "exit.example.com:1080"
+	hopURL, _ := url.Parse("socks5://" + hopHost)
+	cap := &captureDialer{}
+	d := NewSOCKS5ProxyDialer(nil, hopURL, WithParentDialer(cap))
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, _ = d.DialTLSContext(ctx, "tcp", "target.example.com:443")
+	if cap.gotAddr != hopHost {
+		t.Fatalf("inner dialer 应被用来连 hop=%q，实际收到 %q", hopHost, cap.gotAddr)
 	}
 }
 
