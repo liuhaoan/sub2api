@@ -88,3 +88,97 @@ func TestChainDialer_Matrix(t *testing.T) {
 		})
 	}
 }
+
+// TestChainDialer_SOCKS5UserPassAuth 覆盖 SOCKS5 user/pass 子协商：
+// parent 与 exit 都要求 user/pass 认证；URL 含 userinfo；mock 服务器校验凭据。
+func TestChainDialer_SOCKS5UserPassAuth(t *testing.T) {
+	echoHost, echoPort, closeEcho := startEchoServer(t)
+	defer closeEcho()
+	echoTarget := fmt.Sprintf("%s:%d", echoHost, echoPort)
+
+	parentAddr, parentTargets, closeP := startMockSOCKS5WithAuth(t, "alice", "p1")
+	defer closeP()
+	exitAddr, exitTargets, closeE := startMockSOCKS5WithAuth(t, "bob", "p2")
+	defer closeE()
+
+	parentURL, _ := url.Parse("socks5://alice:p1@" + parentAddr)
+	exitURL, _ := url.Parse("socks5://bob:p2@" + exitAddr)
+
+	d, err := ChainDialer(parentURL, exitURL)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := d.DialContext(ctx, "tcp", echoTarget)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	payload := []byte("ping-auth")
+	_, err = conn.Write(payload)
+	require.NoError(t, err)
+	buf := make([]byte, len(payload))
+	_, err = conn.Read(buf)
+	require.NoError(t, err)
+	require.Equal(t, payload, buf)
+
+	select {
+	case got := <-parentTargets:
+		require.Equal(t, exitAddr, got)
+	case <-time.After(2 * time.Second):
+		t.Fatal("parent 未收到 dial 目标（user/pass auth 路径）")
+	}
+	select {
+	case got := <-exitTargets:
+		require.Equal(t, echoTarget, got)
+	case <-time.After(2 * time.Second):
+		t.Fatal("exit 未收到最终目标（user/pass auth 路径）")
+	}
+}
+
+// TestChainDialer_HTTPProxyAuthorization 覆盖 HTTP CONNECT 的 Proxy-Authorization Basic 认证。
+// parent 与 exit 都要求 auth header；URL 含 userinfo；mock 服务器校验响应头。
+func TestChainDialer_HTTPProxyAuthorization(t *testing.T) {
+	echoHost, echoPort, closeEcho := startEchoServer(t)
+	defer closeEcho()
+	echoTarget := fmt.Sprintf("%s:%d", echoHost, echoPort)
+
+	// "alice:p1" base64 = YWxpY2U6cDE=
+	// "bob:p2"   base64 = Ym9iOnAy
+	parentAddr, parentTargets, closeP := startMockHTTPConnectWithAuth(t, "Basic YWxpY2U6cDE=")
+	defer closeP()
+	exitAddr, exitTargets, closeE := startMockHTTPConnectWithAuth(t, "Basic Ym9iOnAy")
+	defer closeE()
+
+	parentURL, _ := url.Parse("http://alice:p1@" + parentAddr)
+	exitURL, _ := url.Parse("http://bob:p2@" + exitAddr)
+
+	d, err := ChainDialer(parentURL, exitURL)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := d.DialContext(ctx, "tcp", echoTarget)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	payload := []byte("ping-http-auth")
+	_, err = conn.Write(payload)
+	require.NoError(t, err)
+	buf := make([]byte, len(payload))
+	_, err = conn.Read(buf)
+	require.NoError(t, err)
+	require.Equal(t, payload, buf)
+
+	select {
+	case got := <-parentTargets:
+		require.Equal(t, exitAddr, got)
+	case <-time.After(2 * time.Second):
+		t.Fatal("parent 未收到 CONNECT 目标（auth 路径）")
+	}
+	select {
+	case got := <-exitTargets:
+		require.Equal(t, echoTarget, got)
+	case <-time.After(2 * time.Second):
+		t.Fatal("exit 未收到 CONNECT 目标（auth 路径）")
+	}
+}

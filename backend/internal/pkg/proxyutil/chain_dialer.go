@@ -183,6 +183,9 @@ func socks5Handshake(c net.Conn, u *url.Userinfo) error {
 	if _, err := io.ReadFull(c, resp[:]); err != nil {
 		return err
 	}
+	if resp[0] != 0x05 {
+		return fmt.Errorf("socks5 auth-method select: unexpected VER %d", resp[0])
+	}
 	switch resp[1] {
 	case 0x00:
 		return nil
@@ -245,6 +248,9 @@ func socks5Connect(c net.Conn, addr string) error {
 	header := make([]byte, 4)
 	if _, err := io.ReadFull(c, header); err != nil {
 		return err
+	}
+	if header[0] != 0x05 {
+		return fmt.Errorf("socks5 connect: unexpected VER %d", header[0])
 	}
 	if header[1] != 0x00 {
 		return fmt.Errorf("socks5 connect rep=%d", header[1])
