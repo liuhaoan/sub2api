@@ -66,6 +66,33 @@ func ConfigureTransportProxy(transport *http.Transport, proxyURL *url.URL) error
 	}
 }
 
+// MakeSOCKS5ContextDialer 把 SOCKS5 代理 URL 包装为 ContextDialer。
+// 用于 chain 接入 TLS 指纹路径——TLS-FP dialer 用 WithParentDialer 接受这种 dialer。
+func MakeSOCKS5ContextDialer(u *url.URL) (proxy.ContextDialer, error) {
+	d, err := proxy.FromURL(u, proxy.Direct)
+	if err != nil {
+		return nil, err
+	}
+	if cd, ok := d.(proxy.ContextDialer); ok {
+		return cd, nil
+	}
+	return contextDialerFunc(func(_ context.Context, network, addr string) (net.Conn, error) {
+		return d.Dial(network, addr)
+	}), nil
+}
+
+// MakeHTTPConnectContextDialer 把 HTTP CONNECT 代理 URL 包装为 ContextDialer。
+// 复用 chain_dialer.go 的 makeHopDialer 逻辑（同包可见，无需暴露 makeHopDialer 本身）。
+func MakeHTTPConnectContextDialer(u *url.URL) (proxy.ContextDialer, error) {
+	return makeHopDialer(u, &netDialerCtx{})
+}
+
+type contextDialerFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+func (f contextDialerFunc) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return f(ctx, network, addr)
+}
+
 // ConfigureTransportProxyChain 在 parent 非 nil 时把 transport 设为"经 parent 后再经 exit"
 // 的链式 dialer；parent 为 nil 时退化为单跳 ConfigureTransportProxy。
 //
