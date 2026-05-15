@@ -4010,7 +4010,28 @@ export default {
       hostRequired: 'Please enter host address',
       portInvalid: 'Port must be between 1-65535',
       deleteConfirm:
-        "Are you sure you want to delete '{name}'? Accounts using this proxy will have their proxy removed."
+        "Are you sure you want to delete '{name}'? Accounts using this proxy will have their proxy removed.",
+      chainProxy: {
+        title: 'Upstream Proxy (Global)',
+        enabled: 'Enabled',
+        disabled: 'Disabled',
+        enableLabel: 'Enable upstream proxy',
+        protocol: 'Protocol',
+        host: 'Host',
+        port: 'Port',
+        username: 'Username',
+        password: 'Password',
+        hint: 'Only applies to accounts whose exit proxy has "via chain" checked',
+        save: 'Save',
+        saving: 'Saving…',
+        test: 'Test',
+        testing: 'Testing…',
+        testSuccess: 'Connected · IP {ip} · {ms}ms',
+        testFailed: 'Failed: {msg}',
+        passwordPlaceholder: 'Leave empty to keep unchanged',
+        collapse: 'Collapse',
+        expand: 'Expand',
+      },
     },
 
     // Redeem Codes
