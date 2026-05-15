@@ -200,6 +200,7 @@ export async function batchCreate(
     port: number
     username?: string
     password?: string
+    via_chain?: boolean
   }>
 ): Promise<{
   created: number

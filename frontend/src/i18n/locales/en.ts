@@ -4031,6 +4031,13 @@ export default {
         passwordPlaceholder: 'Leave empty to keep unchanged',
         collapse: 'Collapse',
         expand: 'Expand',
+        viaToggleLabel: 'Via upstream proxy',
+        viaToggleHelp: 'When enabled, requests through this proxy will first go through the global upstream proxy',
+        viaToggleGlobalEnabled: 'Global upstream proxy: enabled {scheme}://{host}:{port}',
+        viaToggleGlobalDisabled: 'Global upstream proxy is disabled; this option will not take effect yet',
+        rowBadgeActive: 'Via chain',
+        rowBadgePending: 'Pending global enable',
+        banner: 'Upstream proxy enabled · {scheme}://{host}:{port} · {n} proxies participating',
       },
     },
 

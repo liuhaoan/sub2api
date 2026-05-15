@@ -1044,6 +1044,7 @@ export interface CreateProxyRequest {
   port: number
   username?: string | null
   password?: string | null
+  via_chain?: boolean
 }
 
 export interface UpdateProxyRequest {
@@ -1054,6 +1055,7 @@ export interface UpdateProxyRequest {
   username?: string | null
   password?: string | null
   status?: 'active' | 'inactive'
+  via_chain?: boolean
 }
 
 export interface AdminDataPayload {

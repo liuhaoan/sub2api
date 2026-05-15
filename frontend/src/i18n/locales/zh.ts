@@ -4155,6 +4155,13 @@ export default {
         passwordPlaceholder: '留空保持不变',
         collapse: '收起',
         expand: '展开',
+        viaToggleLabel: '经翻墙代理跳板',
+        viaToggleHelp: '开启后，本代理出口请求会先经全局翻墙代理跳板',
+        viaToggleGlobalEnabled: '当前全局翻墙代理：已启用 {scheme}://{host}:{port}',
+        viaToggleGlobalDisabled: '当前全局翻墙代理未启用，此选项暂不生效',
+        rowBadgeActive: '跳板中',
+        rowBadgePending: '跳板待全局开启',
+        banner: '翻墙代理已启用 · {scheme}://{host}:{port} · {n} 条出口代理参与跳板',
       },
     },
 
