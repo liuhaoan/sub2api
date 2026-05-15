@@ -20,9 +20,11 @@ import (
 // 本文件选择只 embed 接口，不依赖 stubAdminService，以保持独立可控。
 type adminServiceStubChainAware struct {
 	service.AdminService
-	globalChainEnabled bool
-	lastCreate         *service.CreateProxyInput
-	allCreates         []*service.CreateProxyInput
+	globalChainEnabled  bool
+	lastCreate          *service.CreateProxyInput
+	allCreates          []*service.CreateProxyInput
+	testProxyResult     *service.ProxyTestResult
+	checkQualityResult  *service.ProxyQualityCheckResult
 }
 
 func (s *adminServiceStubChainAware) GetChainProxyEnabled(_ context.Context) bool {
@@ -46,6 +48,20 @@ func (s *adminServiceStubChainAware) CreateProxy(_ context.Context, in *service.
 
 func (s *adminServiceStubChainAware) CheckProxyExists(_ context.Context, _ string, _ int, _, _ string) (bool, error) {
 	return false, nil
+}
+
+func (s *adminServiceStubChainAware) TestProxy(_ context.Context, _ int64) (*service.ProxyTestResult, error) {
+	if s.testProxyResult != nil {
+		return s.testProxyResult, nil
+	}
+	return &service.ProxyTestResult{Success: true, Message: "ok"}, nil
+}
+
+func (s *adminServiceStubChainAware) CheckProxyQuality(_ context.Context, id int64) (*service.ProxyQualityCheckResult, error) {
+	if s.checkQualityResult != nil {
+		return s.checkQualityResult, nil
+	}
+	return &service.ProxyQualityCheckResult{ProxyID: id, Score: 95, Grade: "A"}, nil
 }
 
 func TestProxyHandler_Create_DefaultsViaChainFromGlobal(t *testing.T) {
@@ -82,6 +98,54 @@ func TestProxyHandler_Create_RespectsExplicitViaChainFalse(t *testing.T) {
 	require.NotNil(t, stub.lastCreate)
 	require.NotNil(t, stub.lastCreate.ViaChain)
 	require.False(t, *stub.lastCreate.ViaChain)
+}
+
+func TestProxyHandler_Test_ReportsChainedWhenEligible(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stub := &adminServiceStubChainAware{globalChainEnabled: true}
+	stub.testProxyResult = &service.ProxyTestResult{
+		Success: true, IPAddress: "1.2.3.4", LatencyMs: 12, Chained: true,
+	}
+	h := NewProxyHandler(stub)
+	r := gin.New()
+	r.POST("/admin/proxies/:id/test", h.Test)
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest(http.MethodPost, "/admin/proxies/1/test", nil)
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"chained":true`)
+}
+
+func TestProxyHandler_Test_ReportsChainedFalseWhenNotEligible(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stub := &adminServiceStubChainAware{globalChainEnabled: false}
+	stub.testProxyResult = &service.ProxyTestResult{
+		Success: true, IPAddress: "5.6.7.8", LatencyMs: 5, Chained: false,
+	}
+	h := NewProxyHandler(stub)
+	r := gin.New()
+	r.POST("/admin/proxies/:id/test", h.Test)
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest(http.MethodPost, "/admin/proxies/2/test", nil)
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"chained":false`)
+}
+
+func TestProxyHandler_CheckQuality_ReportsChainedWhenEligible(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stub := &adminServiceStubChainAware{globalChainEnabled: true}
+	stub.checkQualityResult = &service.ProxyQualityCheckResult{
+		ProxyID: 3, Score: 90, Grade: "A", Chained: true,
+	}
+	h := NewProxyHandler(stub)
+	r := gin.New()
+	r.POST("/admin/proxies/:id/quality-check", h.CheckQuality)
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest(http.MethodPost, "/admin/proxies/3/quality-check", nil)
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"chained":true`)
 }
 
 func TestProxyHandler_BatchCreate_AppliesViaChainToAllItems(t *testing.T) {

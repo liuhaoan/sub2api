@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httpclient"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyutil"
 	"github.com/Wei-Shaw/sub2api/internal/util/httputil"
 )
 
@@ -422,6 +424,7 @@ type ProxyTestResult struct {
 	Region      string `json:"region,omitempty"`
 	Country     string `json:"country,omitempty"`
 	CountryCode string `json:"country_code,omitempty"`
+	Chained     bool   `json:"chained"`
 }
 
 type ProxyQualityCheckResult struct {
@@ -439,6 +442,7 @@ type ProxyQualityCheckResult struct {
 	ChallengeCount int                     `json:"challenge_count"`
 	CheckedAt      int64                   `json:"checked_at"`
 	Items          []ProxyQualityCheckItem `json:"items"`
+	Chained        bool                    `json:"chained"`
 }
 
 type ProxyQualityCheckItem struct {
@@ -462,6 +466,9 @@ type ProxyExitInfo struct {
 // ProxyExitInfoProber tests proxy connectivity and retrieves exit information
 type ProxyExitInfoProber interface {
 	ProbeProxy(ctx context.Context, proxyURL string) (*ProxyExitInfo, int64, error)
+	// ProbeProxyChained 通过翻墙跳板 chainURL → 出口 exitURL 的链式路径探测出口 IP。
+	// chainURL 为 nil 时退化为单跳 ProbeProxy。
+	ProbeProxyChained(ctx context.Context, chainURL *url.URL, exitURL string) (*ProxyExitInfo, int64, error)
 }
 
 type groupExistenceBatchReader interface {
@@ -3068,7 +3075,18 @@ func (s *adminServiceImpl) TestProxy(ctx context.Context, id int64) (*ProxyTestR
 	}
 
 	proxyURL := proxy.URL()
-	exitInfo, latencyMs, err := s.proxyProber.ProbeProxy(ctx, proxyURL)
+
+	// 判断是否走链式路径：proxy.ViaChain=true 且全局翻墙已启用
+	var chainURL *url.URL
+	chained := false
+	if proxy.ViaChain && s.settingService != nil {
+		if cfg, _ := s.settingService.GetChainProxy(ctx); cfg != nil && cfg.Enabled && cfg.ParsedURL != nil {
+			chainURL = cfg.ParsedURL
+			chained = true
+		}
+	}
+
+	exitInfo, latencyMs, err := s.proxyProber.ProbeProxyChained(ctx, chainURL, proxyURL)
 	if err != nil {
 		s.saveProxyLatency(ctx, id, &ProxyLatencyInfo{
 			Success:   false,
@@ -3078,6 +3096,7 @@ func (s *adminServiceImpl) TestProxy(ctx context.Context, id int64) (*ProxyTestR
 		return &ProxyTestResult{
 			Success: false,
 			Message: err.Error(),
+			Chained: chained,
 		}, nil
 	}
 
@@ -3102,6 +3121,7 @@ func (s *adminServiceImpl) TestProxy(ctx context.Context, id int64) (*ProxyTestR
 		Region:      exitInfo.Region,
 		Country:     exitInfo.Country,
 		CountryCode: exitInfo.CountryCode,
+		Chained:     chained,
 	}, nil
 }
 
@@ -3111,12 +3131,23 @@ func (s *adminServiceImpl) CheckProxyQuality(ctx context.Context, id int64) (*Pr
 		return nil, err
 	}
 
+	// 判断是否走链式路径：proxy.ViaChain=true 且全局翻墙已启用
+	var chainURL *url.URL
+	chained := false
+	if proxy.ViaChain && s.settingService != nil {
+		if cfg, _ := s.settingService.GetChainProxy(ctx); cfg != nil && cfg.Enabled && cfg.ParsedURL != nil {
+			chainURL = cfg.ParsedURL
+			chained = true
+		}
+	}
+
 	result := &ProxyQualityCheckResult{
 		ProxyID:   id,
 		Score:     100,
 		Grade:     "A",
 		CheckedAt: time.Now().Unix(),
 		Items:     make([]ProxyQualityCheckItem, 0, len(proxyQualityTargets)+1),
+		Chained:   chained,
 	}
 
 	proxyURL := proxy.URL()
@@ -3132,7 +3163,7 @@ func (s *adminServiceImpl) CheckProxyQuality(ctx context.Context, id int64) (*Pr
 		return result, nil
 	}
 
-	exitInfo, latencyMs, err := s.proxyProber.ProbeProxy(ctx, proxyURL)
+	exitInfo, latencyMs, err := s.proxyProber.ProbeProxyChained(ctx, chainURL, proxyURL)
 	if err != nil {
 		result.Items = append(result.Items, ProxyQualityCheckItem{
 			Target:    "base_connectivity",
@@ -3158,11 +3189,8 @@ func (s *adminServiceImpl) CheckProxyQuality(ctx context.Context, id int64) (*Pr
 	})
 	result.PassedCount++
 
-	client, err := httpclient.GetClient(httpclient.Options{
-		ProxyURL:              proxyURL,
-		Timeout:               proxyQualityRequestTimeout,
-		ResponseHeaderTimeout: proxyQualityResponseHeaderTimeout,
-	})
+	// 构建用于目标质量检测的 HTTP 客户端（chain 场景需直接构建 transport）
+	client, err := s.buildQualityCheckClient(chainURL, proxyURL)
 	if err != nil {
 		result.Items = append(result.Items, ProxyQualityCheckItem{
 			Target:  "http_client",
@@ -3193,6 +3221,34 @@ func (s *adminServiceImpl) CheckProxyQuality(ctx context.Context, id int64) (*Pr
 	finalizeProxyQualityResult(result)
 	s.saveProxyQualitySnapshot(ctx, id, result, exitInfo)
 	return result, nil
+}
+
+// buildQualityCheckClient 构建用于代理质量检测的 HTTP 客户端。
+// chain 场景下直接构建 transport（httpclient.GetClient 仅支持单跳）；
+// 非 chain 场景复用 httpclient.GetClient 共享池。
+func (s *adminServiceImpl) buildQualityCheckClient(chainURL *url.URL, proxyURL string) (*http.Client, error) {
+	if chainURL == nil {
+		return httpclient.GetClient(httpclient.Options{
+			ProxyURL:              proxyURL,
+			Timeout:               proxyQualityRequestTimeout,
+			ResponseHeaderTimeout: proxyQualityResponseHeaderTimeout,
+		})
+	}
+	// chain 场景：自行构建 transport 以支持双跳
+	exitURL, err := url.Parse(proxyURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse exit proxy URL: %w", err)
+	}
+	transport := &http.Transport{
+		ResponseHeaderTimeout: proxyQualityResponseHeaderTimeout,
+	}
+	if err := proxyutil.ConfigureTransportProxyChain(transport, chainURL, exitURL); err != nil {
+		return nil, fmt.Errorf("configure chain transport: %w", err)
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   proxyQualityRequestTimeout,
+	}, nil
 }
 
 func runProxyQualityTarget(ctx context.Context, client *http.Client, target proxyQualityTarget) ProxyQualityCheckItem {
