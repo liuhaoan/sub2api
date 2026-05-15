@@ -36,6 +36,12 @@ func (p *Proxy) URL() string {
 	return u.String()
 }
 
+// ViaChainOf 返回出口代理是否参与全局翻墙跳板；nil 安全。
+// 调用方在调 HTTPUpstream.Do/DoWithTLS 时用它推导 viaChain 实参。
+func ViaChainOf(p *Proxy) bool {
+	return p != nil && p.ViaChain
+}
+
 type ProxyWithAccountCount struct {
 	Proxy
 	AccountCount   int64
