@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"strconv"
@@ -57,13 +58,20 @@ func (s *SettingService) GetChainProxy(ctx context.Context) (*ChainProxyConfig, 
 
 	// slow-path: singleflight 防止 thundering herd
 	result, err, _ := chainProxySF.Do(chainProxyCacheKey, func() (any, error) {
-		// DB 查询使用独立 context（避免请求 ctx 取消时缓存重建被打断）
-		dbCtx, cancel := context.WithTimeout(context.Background(), chainProxyDBTimeout)
+		// double-check：进入 singleflight 后再确认一次缓存（与 backendModeCache / gatewayForwardingCache 一致）
+		if v := chainProxyCache.Load(); v != nil {
+			if c, ok := v.(*cachedChainProxy); ok && c != nil && time.Now().UnixNano() < c.expiresAt {
+				return c.cfg, nil
+			}
+		}
+
+		// DB 查询用独立超时 ctx，剥离请求 ctx 的取消信号但保留 value chain（trace/logger）
+		dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chainProxyDBTimeout)
 		defer cancel()
-		_ = ctx // 显式标记 ctx 未使用：DB 查询走独立 dbCtx
 
 		cfg, loadErr := s.loadChainProxyFromDB(dbCtx)
 		if loadErr != nil {
+			slog.Warn("failed to load chain proxy settings", "error", loadErr)
 			chainProxyCache.Store(&cachedChainProxy{
 				cfg:       &ChainProxyConfig{},
 				expiresAt: time.Now().Add(chainProxyErrorTTL).UnixNano(),
