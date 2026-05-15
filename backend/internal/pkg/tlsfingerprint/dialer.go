@@ -58,7 +58,7 @@ type SOCKS5ProxyDialer struct {
 type DialerOption func(*dialerOpts)
 
 type dialerOpts struct {
-	parent proxy.ContextDialer // 用于拨向 hop（出口代理）的底层 dialer；nil 表示直连
+	parent proxy.ContextDialer // 用于拨向 hop（出口代理）的底层 dialer；resolveDialerOpts 保证非 nil（缺省走 defaultNetDialer 直连）
 }
 
 // WithParentDialer 注入用于拨向出口代理（hop）的父 dialer。
