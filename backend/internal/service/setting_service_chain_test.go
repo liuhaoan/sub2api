@@ -108,6 +108,29 @@ func TestSettingService_ChainProxyCache_EnabledRoundTrip(t *testing.T) {
 	require.NotEmpty(t, cfg.FpHash)
 }
 
+func TestSettingService_ChainProxyCache_UsernameOnlyOmitsTrailingColon(t *testing.T) {
+	ctx := context.Background()
+	repo := newMemorySettingRepo()
+	s := NewSettingService(repo, &config.Config{})
+
+	require.NoError(t, repo.SetMultiple(ctx, map[string]string{
+		SettingKeyChainProxyEnabled:  "true",
+		SettingKeyChainProxyProtocol: "socks5",
+		SettingKeyChainProxyHost:     "127.0.0.1",
+		SettingKeyChainProxyPort:     "7890",
+		SettingKeyChainProxyUsername: "alice",
+		// 无 password
+	}))
+	s.InvalidateChainProxyCache()
+
+	cfg, err := s.GetChainProxy(ctx)
+	require.NoError(t, err)
+	require.True(t, cfg.Enabled)
+	require.NotNil(t, cfg.ParsedURL)
+	require.Equal(t, "socks5://alice@127.0.0.1:7890", cfg.ParsedURL.String(),
+		"username-only 时 URL 不能含尾随冒号，否则部分代理服务器认证会失败")
+}
+
 func TestSettingService_ChainProxyCache_RejectsIncomplete(t *testing.T) {
 	ctx := context.Background()
 	repo := newMemorySettingRepo()

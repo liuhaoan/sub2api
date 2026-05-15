@@ -124,7 +124,11 @@ func (s *SettingService) loadChainProxyFromDB(ctx context.Context) (*ChainProxyC
 			Host:   net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
 		}
 		if cfg.Username != "" {
-			u.User = url.UserPassword(cfg.Username, cfg.Password)
+			if cfg.Password != "" {
+				u.User = url.UserPassword(cfg.Username, cfg.Password)
+			} else {
+				u.User = url.User(cfg.Username)
+			}
 		}
 		cfg.Enabled = true
 		cfg.ParsedURL = u
