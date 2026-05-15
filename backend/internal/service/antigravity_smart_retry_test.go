@@ -41,7 +41,7 @@ type mockSmartRetryUpstream struct {
 	repeatLast     bool // 超出范围时重复最后一个响应
 }
 
-func (m *mockSmartRetryUpstream) Do(req *http.Request, proxyURL string, accountID int64, accountConcurrency int) (*http.Response, error) {
+func (m *mockSmartRetryUpstream) Do(req *http.Request, proxyURL string, viaChain bool, accountID int64, accountConcurrency int) (*http.Response, error) {
 	idx := m.callIdx
 	m.calls = append(m.calls, req.URL.String())
 	if req != nil && req.Body != nil {
@@ -88,8 +88,8 @@ func (m *mockSmartRetryUpstream) Do(req *http.Request, proxyURL string, accountI
 	return &cloned, respErr
 }
 
-func (m *mockSmartRetryUpstream) DoWithTLS(req *http.Request, proxyURL string, accountID int64, accountConcurrency int, profile *tlsfingerprint.Profile) (*http.Response, error) {
-	return m.Do(req, proxyURL, accountID, accountConcurrency)
+func (m *mockSmartRetryUpstream) DoWithTLS(req *http.Request, proxyURL string, viaChain bool, accountID int64, accountConcurrency int, profile *tlsfingerprint.Profile) (*http.Response, error) {
+	return m.Do(req, proxyURL, viaChain, accountID, accountConcurrency)
 }
 
 // TestHandleSmartRetry_URLLevelRateLimit 测试 URL 级别限流切换

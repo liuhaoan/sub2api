@@ -117,6 +117,7 @@ func NewHTTPUpstream(cfg *config.Config) service.HTTPUpstream {
 // 参数:
 //   - req: HTTP 请求对象
 //   - proxyURL: 代理地址，空字符串表示直连
+//   - viaChain: 当全局翻墙代理启用时是否经链式跳板（Task 7 接入，暂不使用）
 //   - accountID: 账户 ID，用于账户级隔离
 //   - accountConcurrency: 账户并发限制，用于动态调整连接池大小
 //
@@ -127,7 +128,8 @@ func NewHTTPUpstream(cfg *config.Config) service.HTTPUpstream {
 // 注意:
 //   - 调用方必须关闭 resp.Body，否则会导致 inFlight 计数泄漏
 //   - inFlight > 0 的客户端不会被淘汰，确保活跃请求不被中断
-func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID int64, accountConcurrency int) (*http.Response, error) {
+func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, viaChain bool, accountID int64, accountConcurrency int) (*http.Response, error) {
+	_ = viaChain // TODO(chain): Task 7 接入链式跳板路由逻辑
 	if err := s.validateRequestHost(req); err != nil {
 		return nil, err
 	}
@@ -164,9 +166,11 @@ func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID i
 //
 // profile 为 nil 时不启用 TLS 指纹，行为与 Do 方法相同。
 // profile 非 nil 时使用指定的 Profile 进行 TLS 指纹伪装。
-func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, accountID int64, accountConcurrency int, profile *tlsfingerprint.Profile) (*http.Response, error) {
+// viaChain: 当全局翻墙代理启用时是否经链式跳板（Task 7 接入，暂不使用）。
+func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, viaChain bool, accountID int64, accountConcurrency int, profile *tlsfingerprint.Profile) (*http.Response, error) {
+	_ = viaChain // TODO(chain): Task 7 接入链式跳板路由逻辑
 	if profile == nil {
-		return s.Do(req, proxyURL, accountID, accountConcurrency)
+		return s.Do(req, proxyURL, false, accountID, accountConcurrency)
 	}
 
 	targetHost := ""
