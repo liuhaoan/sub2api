@@ -170,7 +170,7 @@ func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, viaChain bo
 func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, viaChain bool, accountID int64, accountConcurrency int, profile *tlsfingerprint.Profile) (*http.Response, error) {
 	_ = viaChain // TODO(chain): Task 7 接入链式跳板路由逻辑
 	if profile == nil {
-		return s.Do(req, proxyURL, false, accountID, accountConcurrency)
+		return s.Do(req, proxyURL, viaChain, accountID, accountConcurrency)
 	}
 
 	targetHost := ""
