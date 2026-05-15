@@ -103,6 +103,7 @@ type AdminService interface {
 	CheckProxyExists(ctx context.Context, host string, port int, username, password string) (bool, error)
 	TestProxy(ctx context.Context, id int64) (*ProxyTestResult, error)
 	CheckProxyQuality(ctx context.Context, id int64) (*ProxyQualityCheckResult, error)
+	GetChainProxyEnabled(ctx context.Context) bool
 
 	// Redeem code management
 	ListRedeemCodes(ctx context.Context, page, pageSize int, codeType, status, search string, sortBy, sortOrder string) ([]RedeemCode, int64, error)
@@ -379,6 +380,7 @@ type CreateProxyInput struct {
 	Port     int
 	Username string
 	Password string
+	ViaChain *bool // nil = 取全局翻墙代理 enabled 兜底
 }
 
 type UpdateProxyInput struct {
@@ -389,6 +391,7 @@ type UpdateProxyInput struct {
 	Username string
 	Password string
 	Status   string
+	ViaChain *bool
 }
 
 type GenerateRedeemCodesInput struct {
@@ -2846,6 +2849,15 @@ func (s *adminServiceImpl) GetProxiesByIDs(ctx context.Context, ids []int64) ([]
 }
 
 func (s *adminServiceImpl) CreateProxy(ctx context.Context, input *CreateProxyInput) (*Proxy, error) {
+	via := false
+	if input.ViaChain != nil {
+		via = *input.ViaChain
+	} else if s.settingService != nil {
+		cfg, _ := s.settingService.GetChainProxy(ctx)
+		if cfg != nil {
+			via = cfg.Enabled
+		}
+	}
 	proxy := &Proxy{
 		Name:     input.Name,
 		Protocol: input.Protocol,
@@ -2853,11 +2865,14 @@ func (s *adminServiceImpl) CreateProxy(ctx context.Context, input *CreateProxyIn
 		Port:     input.Port,
 		Username: input.Username,
 		Password: input.Password,
+		ViaChain: via,
 		Status:   StatusActive,
 	}
 	if err := s.proxyRepo.Create(ctx, proxy); err != nil {
 		return nil, err
 	}
+	// 把实际写入的 via 值反填到 input.ViaChain，方便调用方断言
+	input.ViaChain = &via
 	// Probe latency asynchronously so creation isn't blocked by network timeout.
 	go s.probeProxyLatency(context.Background(), proxy)
 	return proxy, nil
@@ -2889,6 +2904,9 @@ func (s *adminServiceImpl) UpdateProxy(ctx context.Context, id int64, input *Upd
 	}
 	if input.Status != "" {
 		proxy.Status = input.Status
+	}
+	if input.ViaChain != nil {
+		proxy.ViaChain = *input.ViaChain
 	}
 
 	if err := s.proxyRepo.Update(ctx, proxy); err != nil {
@@ -2949,6 +2967,14 @@ func (s *adminServiceImpl) GetProxyAccounts(ctx context.Context, proxyID int64) 
 
 func (s *adminServiceImpl) CheckProxyExists(ctx context.Context, host string, port int, username, password string) (bool, error) {
 	return s.proxyRepo.ExistsByHostPortAuth(ctx, host, port, username, password)
+}
+
+func (s *adminServiceImpl) GetChainProxyEnabled(ctx context.Context) bool {
+	if s.settingService == nil {
+		return false
+	}
+	cfg, _ := s.settingService.GetChainProxy(ctx)
+	return cfg != nil && cfg.Enabled
 }
 
 // Redeem code management implementations

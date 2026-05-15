@@ -32,6 +32,7 @@ type CreateProxyRequest struct {
 	Port     int    `json:"port" binding:"required,min=1,max=65535"`
 	Username string `json:"username"`
 	Password string `json:"password"`
+	ViaChain *bool  `json:"via_chain"`
 }
 
 // UpdateProxyRequest represents update proxy request
@@ -43,6 +44,7 @@ type UpdateProxyRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
 	Status   string `json:"status" binding:"omitempty,oneof=active inactive"`
+	ViaChain *bool  `json:"via_chain"`
 }
 
 // List handles listing all proxies with pagination
@@ -141,6 +143,7 @@ func (h *ProxyHandler) Create(c *gin.Context) {
 			Port:     req.Port,
 			Username: strings.TrimSpace(req.Username),
 			Password: strings.TrimSpace(req.Password),
+			ViaChain: req.ViaChain,
 		})
 		if err != nil {
 			return nil, err
@@ -172,6 +175,7 @@ func (h *ProxyHandler) Update(c *gin.Context) {
 		Username: strings.TrimSpace(req.Username),
 		Password: strings.TrimSpace(req.Password),
 		Status:   strings.TrimSpace(req.Status),
+		ViaChain: req.ViaChain,
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -306,6 +310,7 @@ type BatchCreateProxyItem struct {
 	Port     int    `json:"port" binding:"required,min=1,max=65535"`
 	Username string `json:"username"`
 	Password string `json:"password"`
+	ViaChain *bool  `json:"via_chain"`
 }
 
 // BatchCreateRequest represents batch create proxies request
@@ -352,6 +357,7 @@ func (h *ProxyHandler) BatchCreate(c *gin.Context) {
 			Port:     item.Port,
 			Username: username,
 			Password: password,
+			ViaChain: item.ViaChain,
 		})
 		if err != nil {
 			// If creation fails due to duplicate, count as skipped
