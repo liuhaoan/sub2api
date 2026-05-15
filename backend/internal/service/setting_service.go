@@ -1734,6 +1734,7 @@ func (s *SettingService) refreshCachedSettings(settings *SystemSettings) {
 		enabled:   settings.OpenAIAdvancedSchedulerEnabled,
 		expiresAt: time.Now().Add(openAIAdvancedSchedulerSettingCacheTTL).UnixNano(),
 	})
+	s.InvalidateChainProxyCache()
 	if s.onUpdate != nil {
 		s.onUpdate() // Invalidate cache after settings update
 	}

@@ -386,6 +386,23 @@ const (
 
 	// Web Search Emulation
 	SettingKeyWebSearchEmulationConfig = "web_search_emulation_config" // JSON 配置
+
+	// =========================
+	// Upstream Proxy Chain（翻墙代理链）
+	// =========================
+
+	// SettingKeyChainProxyEnabled 是否启用翻墙代理链
+	SettingKeyChainProxyEnabled = "proxy.chain.enabled"
+	// SettingKeyChainProxyProtocol 代理协议（http / https / socks5）
+	SettingKeyChainProxyProtocol = "proxy.chain.protocol"
+	// SettingKeyChainProxyHost 代理服务器主机名或 IP
+	SettingKeyChainProxyHost = "proxy.chain.host"
+	// SettingKeyChainProxyPort 代理服务器端口
+	SettingKeyChainProxyPort = "proxy.chain.port"
+	// SettingKeyChainProxyUsername 代理认证用户名（可为空）
+	SettingKeyChainProxyUsername = "proxy.chain.username"
+	// SettingKeyChainProxyPassword 代理认证密码（可为空）
+	SettingKeyChainProxyPassword = "proxy.chain.password"
 )
 
 // AdminAPIKeyPrefix is the prefix for admin API keys (distinct from user "sk-" keys).
