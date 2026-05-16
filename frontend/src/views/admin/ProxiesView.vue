@@ -80,7 +80,7 @@
             <button @click="showExportDataDialog = true" class="btn btn-secondary">
               {{ selectedCount > 0 ? t('admin.proxies.dataExportSelected') : t('admin.proxies.dataExport') }}
             </button>
-            <button @click="showCreateModal = true" class="btn btn-primary">
+            <button @click="openCreateModal" class="btn btn-primary">
               <Icon name="plus" size="md" class="mr-2" />
               {{ t('admin.proxies.createProxy') }}
             </button>
@@ -354,7 +354,7 @@
               :title="t('admin.proxies.noProxiesYet')"
               :description="t('admin.proxies.createFirstProxy')"
               :action-text="t('admin.proxies.createProxy')"
-              @action="showCreateModal = true"
+              @action="openCreateModal"
             />
           </template>
         </DataTable>
@@ -1340,6 +1340,15 @@ const handleCreateProxy = async () => {
   } finally {
     submitting.value = false
   }
+}
+
+const openCreateModal = () => {
+  // 打开"添加代理"前同步 via_chain 默认值：全局翻墙启用 → 默认勾选；未启用 → 默认不勾。
+  // 同时 toggle 在全局未启用时会被 disabled，用户无法绕过。
+  const enabled = chainStore.config.enabled
+  createForm.via_chain = enabled
+  batchViaChain.value = enabled
+  showCreateModal.value = true
 }
 
 const handleEdit = (proxy: Proxy) => {

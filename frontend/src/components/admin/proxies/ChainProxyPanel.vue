@@ -1,24 +1,37 @@
 <template>
-  <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm dark:border-dark-600 dark:bg-dark-700">
-    <div class="flex items-center justify-between">
-      <div class="flex items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-100">
+  <div class="rounded-lg border border-gray-200 bg-white shadow-sm dark:border-dark-600 dark:bg-dark-700">
+    <button
+      type="button"
+      :aria-expanded="!collapsed"
+      class="flex w-full cursor-pointer items-center justify-between rounded-lg p-4 text-left transition-colors hover:bg-gray-50 dark:hover:bg-dark-600"
+      @click="toggleCollapsed"
+    >
+      <span class="flex items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-100">
         <span>{{ t('admin.proxies.chainProxy.title') }}</span>
         <span
           v-if="store.config.enabled"
           class="badge badge-primary"
         >{{ t('admin.proxies.chainProxy.enabled') }}</span>
         <span v-else class="badge badge-gray">{{ t('admin.proxies.chainProxy.disabled') }}</span>
-      </div>
-      <button
-        type="button"
-        class="text-xs text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
-        @click="toggleCollapsed"
-      >
-        {{ collapsed ? t('admin.proxies.chainProxy.expand') : t('admin.proxies.chainProxy.collapse') }}
-      </button>
-    </div>
+      </span>
+      <span class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+        <span>{{ collapsed ? t('admin.proxies.chainProxy.expand') : t('admin.proxies.chainProxy.collapse') }}</span>
+        <svg
+          class="h-4 w-4 transition-transform"
+          :class="collapsed ? '' : 'rotate-180'"
+          xmlns="http://www.w3.org/2000/svg"
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke-width="2"
+          stroke="currentColor"
+          aria-hidden="true"
+        >
+          <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
+        </svg>
+      </span>
+    </button>
 
-    <div v-if="!collapsed" class="mt-3 space-y-3">
+    <div v-if="!collapsed" class="space-y-3 border-t border-gray-200 px-4 py-3 dark:border-dark-600">
       <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
         <input
           v-model="form.enabled"

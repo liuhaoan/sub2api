@@ -1,10 +1,18 @@
 <template>
-  <div class="rounded-md border border-gray-200 p-3 dark:border-dark-600">
-    <label class="flex items-start gap-2 text-sm">
+  <div
+    class="rounded-md border border-gray-200 p-3 dark:border-dark-600"
+    :class="globalEnabled ? '' : 'bg-gray-50 dark:bg-dark-800'"
+  >
+    <label
+      class="flex items-start gap-2 text-sm"
+      :class="globalEnabled ? '' : 'cursor-not-allowed opacity-60'"
+    >
       <input
         type="checkbox"
         :checked="modelValue"
-        class="mt-0.5 h-4 w-4 cursor-pointer rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+        :disabled="!globalEnabled"
+        class="mt-0.5 h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-50"
+        :class="globalEnabled ? 'cursor-pointer' : 'cursor-not-allowed'"
         @change="onChange"
       />
       <span>
@@ -42,6 +50,8 @@ defineProps<{
 const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void }>()
 
 function onChange(ev: Event) {
-  emit('update:modelValue', (ev.target as HTMLInputElement).checked)
+  const target = ev.target as HTMLInputElement
+  if (target.disabled) return
+  emit('update:modelValue', target.checked)
 }
 </script>
