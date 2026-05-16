@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httpclient"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyutil"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -83,6 +86,41 @@ func (s *proxyProbeService) ProbeProxy(ctx context.Context, proxyURL string) (*s
 	}
 
 	return nil, 0, fmt.Errorf("all probe URLs failed, last error: %w", lastErr)
+}
+
+// ProbeProxyChained 通过翻墙跳板 chainURL → 出口 exitURL 的链式路径探测出口 IP。
+// chainURL 为 nil 时退化为单跳 ProbeProxy。
+func (s *proxyProbeService) ProbeProxyChained(ctx context.Context, chainURL *url.URL, exitURL string) (*service.ProxyExitInfo, int64, error) {
+	if chainURL == nil {
+		return s.ProbeProxy(ctx, exitURL)
+	}
+
+	parsedExit, err := url.Parse(exitURL)
+	if err != nil {
+		return nil, 0, fmt.Errorf("parse exit proxy URL: %w", err)
+	}
+
+	transport := &http.Transport{
+		DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+	}
+	if err := proxyutil.ConfigureTransportProxyChain(transport, chainURL, parsedExit); err != nil {
+		return nil, 0, fmt.Errorf("configure chain transport: %w", err)
+	}
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   defaultProxyProbeTimeout,
+	}
+
+	var lastErr error
+	for _, probe := range probeURLs {
+		exitInfo, latencyMs, err := s.probeWithURL(ctx, client, probe.url, probe.parser)
+		if err == nil {
+			return exitInfo, latencyMs, nil
+		}
+		lastErr = err
+	}
+
+	return nil, 0, fmt.Errorf("all probe URLs failed (chain mode), last error: %w", lastErr)
 }
 
 func (s *proxyProbeService) probeWithURL(ctx context.Context, client *http.Client, url string, parser string) (*service.ProxyExitInfo, int64, error) {

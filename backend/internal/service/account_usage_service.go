@@ -244,6 +244,7 @@ type ClaudeUsageResponse struct {
 type ClaudeUsageFetchOptions struct {
 	AccessToken string                  // OAuth access token
 	ProxyURL    string                  // 代理 URL（可选）
+	ViaChain    bool                    // 是否通过全局翻墙跳板
 	AccountID   int64                   // 账号 ID（用于连接池隔离）
 	TLSProfile  *tlsfingerprint.Profile // TLS 指纹 Profile（nil 表示不启用）
 	Fingerprint *Fingerprint            // 缓存的指纹信息（User-Agent 等）
@@ -1141,6 +1142,7 @@ func (s *AccountUsageService) fetchOAuthUsageRaw(ctx context.Context, account *A
 	opts := &ClaudeUsageFetchOptions{
 		AccessToken: accessToken,
 		ProxyURL:    proxyURL,
+		ViaChain:    ViaChainOf(account.Proxy),
 		AccountID:   account.ID,
 		TLSProfile:  s.tlsFPProfileService.ResolveTLSProfile(account),
 	}

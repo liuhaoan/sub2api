@@ -58,8 +58,8 @@ func BenchmarkHTTPUpstreamProxyClient(b *testing.B) {
 	// 子测试：复用已缓存的客户端
 	// 模拟优化后的行为，从缓存获取客户端
 	b.Run("复用", func(b *testing.B) {
-		// 预热：确保客户端已缓存
-		entry, err := svc.getOrCreateClient(proxyURL, 1, 1)
+		// 预热：确保客户端已缓存（无链式跳板）
+		entry, err := svc.getOrCreateClient(proxyURL, nil, "", 1, 1)
 		if err != nil {
 			b.Fatalf("getOrCreateClient: %v", err)
 		}

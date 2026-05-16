@@ -127,11 +127,11 @@ type httpUpstreamStub struct {
 	err  error
 }
 
-func (s *httpUpstreamStub) Do(_ *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+func (s *httpUpstreamStub) Do(_ *http.Request, _ string, _ bool, _ int64, _ int) (*http.Response, error) {
 	return s.resp, s.err
 }
 
-func (s *httpUpstreamStub) DoWithTLS(_ *http.Request, _ string, _ int64, _ int, _ *tlsfingerprint.Profile) (*http.Response, error) {
+func (s *httpUpstreamStub) DoWithTLS(_ *http.Request, _ string, _ bool, _ int64, _ int, _ *tlsfingerprint.Profile) (*http.Response, error) {
 	return s.resp, s.err
 }
 
@@ -143,7 +143,7 @@ type queuedHTTPUpstreamStub struct {
 	onCall        func(*http.Request, *queuedHTTPUpstreamStub)
 }
 
-func (s *queuedHTTPUpstreamStub) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+func (s *queuedHTTPUpstreamStub) Do(req *http.Request, _ string, _ bool, _ int64, _ int) (*http.Response, error) {
 	if req != nil && req.Body != nil {
 		body, _ := io.ReadAll(req.Body)
 		s.requestBodies = append(s.requestBodies, body)
@@ -172,8 +172,8 @@ func (s *queuedHTTPUpstreamStub) Do(req *http.Request, _ string, _ int64, _ int)
 	return resp, err
 }
 
-func (s *queuedHTTPUpstreamStub) DoWithTLS(req *http.Request, proxyURL string, accountID int64, concurrency int, _ *tlsfingerprint.Profile) (*http.Response, error) {
-	return s.Do(req, proxyURL, accountID, concurrency)
+func (s *queuedHTTPUpstreamStub) DoWithTLS(req *http.Request, proxyURL string, viaChain bool, accountID int64, concurrency int, _ *tlsfingerprint.Profile) (*http.Response, error) {
+	return s.Do(req, proxyURL, viaChain, accountID, concurrency)
 }
 
 type antigravitySettingRepoStub struct{}

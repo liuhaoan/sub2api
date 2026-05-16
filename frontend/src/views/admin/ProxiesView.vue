@@ -2,6 +2,7 @@
   <AppLayout>
     <TablePageLayout>
       <template #filters>
+        <ChainProxyPanel class="mb-3" />
         <div class="flex flex-wrap items-center gap-3">
           <!-- Left: Search + Filters -->
           <div class="relative w-full sm:w-64">
@@ -79,7 +80,7 @@
             <button @click="showExportDataDialog = true" class="btn btn-secondary">
               {{ selectedCount > 0 ? t('admin.proxies.dataExportSelected') : t('admin.proxies.dataExport') }}
             </button>
-            <button @click="showCreateModal = true" class="btn btn-primary">
+            <button @click="openCreateModal" class="btn btn-primary">
               <Icon name="plus" size="md" class="mr-2" />
               {{ t('admin.proxies.createProxy') }}
             </button>
@@ -89,6 +90,17 @@
 
       <template #table>
         <div ref="proxyTableRef" class="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div
+          v-if="chainStore.config.enabled && proxiesViaChainCount > 0"
+          class="mb-3 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-800 dark:bg-blue-900/20 dark:text-blue-200"
+        >
+          {{ $t('admin.proxies.chainProxy.banner', {
+            scheme: chainStore.config.protocol,
+            host: chainStore.config.host,
+            port: chainStore.config.port,
+            n: proxiesViaChainCount,
+          }) }}
+        </div>
         <DataTable
           :columns="columns"
           :data="proxies"
@@ -244,6 +256,18 @@
             </div>
           </template>
 
+          <template #cell-via_chain="{ row }">
+            <span
+              v-if="row.via_chain && chainStore.config.enabled"
+              class="badge badge-primary"
+            >{{ $t('admin.proxies.chainProxy.rowBadgeActive') }}</span>
+            <span
+              v-else-if="row.via_chain"
+              class="badge badge-gray"
+            >{{ $t('admin.proxies.chainProxy.rowBadgePending') }}</span>
+            <span v-else class="text-gray-400">-</span>
+          </template>
+
           <template #cell-status="{ value }">
             <span :class="['badge', value === 'active' ? 'badge-success' : 'badge-danger']">
               {{ t('admin.accounts.status.' + value) }}
@@ -330,7 +354,7 @@
               :title="t('admin.proxies.noProxiesYet')"
               :description="t('admin.proxies.createFirstProxy')"
               :action-text="t('admin.proxies.createProxy')"
-              @action="showCreateModal = true"
+              @action="openCreateModal"
             />
           </template>
         </DataTable>
@@ -470,6 +494,13 @@
             </button>
           </div>
         </div>
+        <ChainProxyToggle
+          v-model="createForm.via_chain"
+          :global-enabled="chainStore.config.enabled"
+          :global-scheme="chainStore.config.protocol"
+          :global-host="chainStore.config.host"
+          :global-port="chainStore.config.port"
+        />
 
       </form>
 
@@ -488,6 +519,14 @@
             {{ t('admin.proxies.batchInputHint') }}
           </p>
         </div>
+
+        <ChainProxyToggle
+          v-model="batchViaChain"
+          :global-enabled="chainStore.config.enabled"
+          :global-scheme="chainStore.config.protocol"
+          :global-host="chainStore.config.host"
+          :global-port="chainStore.config.port"
+        />
 
         <!-- Parse Result -->
         <div v-if="batchParseResult.total > 0" class="rounded-lg bg-gray-50 p-4 dark:bg-dark-700">
@@ -668,6 +707,13 @@
           <label class="input-label">{{ t('admin.proxies.status') }}</label>
           <Select v-model="editForm.status" :options="editStatusOptions" />
         </div>
+        <ChainProxyToggle
+          v-model="editForm.via_chain"
+          :global-enabled="chainStore.config.enabled"
+          :global-scheme="chainStore.config.protocol"
+          :global-host="chainStore.config.host"
+          :global-port="chainStore.config.port"
+        />
 
       </form>
 
@@ -886,9 +932,12 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ImportDataModal from '@/components/admin/proxy/ImportDataModal.vue'
+import ChainProxyPanel from '@/components/admin/proxies/ChainProxyPanel.vue'
+import ChainProxyToggle from '@/components/admin/proxies/ChainProxyToggle.vue'
 import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
 import PlatformTypeBadge from '@/components/common/PlatformTypeBadge.vue'
+import { useChainProxyStore } from '@/stores/chainProxy'
 import { useClipboard } from '@/composables/useClipboard'
 import { useSwipeSelect } from '@/composables/useSwipeSelect'
 import { useTableSelection } from '@/composables/useTableSelection'
@@ -896,6 +945,7 @@ import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 
 const { t } = useI18n()
 const appStore = useAppStore()
+const chainStore = useChainProxyStore()
 const { copyToClipboard } = useClipboard()
 
 const columns = computed<Column[]>(() => [
@@ -907,6 +957,7 @@ const columns = computed<Column[]>(() => [
   { key: 'location', label: t('admin.proxies.columns.location'), sortable: false },
   { key: 'account_count', label: t('admin.proxies.columns.accounts'), sortable: true },
   { key: 'latency', label: t('admin.proxies.columns.latency'), sortable: false },
+  { key: 'via_chain', label: t('admin.proxies.chainProxy.rowBadgeActive'), sortable: false, width: 110 },
   { key: 'status', label: t('admin.proxies.columns.status'), sortable: true },
   { key: 'actions', label: t('admin.proxies.columns.actions'), sortable: false }
 ])
@@ -1029,8 +1080,11 @@ const createForm = reactive({
   host: '',
   port: 8080,
   username: '',
-  password: ''
+  password: '',
+  via_chain: false
 })
+
+const batchViaChain = ref(false)
 
 const editForm = reactive({
   name: '',
@@ -1039,8 +1093,13 @@ const editForm = reactive({
   port: 8080,
   username: '',
   password: '',
-  status: 'active' as 'active' | 'inactive'
+  status: 'active' as 'active' | 'inactive',
+  via_chain: false
 })
+
+const proxiesViaChainCount = computed(
+  () => proxies.value.filter(p => p.via_chain).length
+)
 
 let abortController: AbortController | null = null
 
@@ -1142,8 +1201,10 @@ const closeCreateModal = () => {
   createForm.port = 8080
   createForm.username = ''
   createForm.password = ''
+  createForm.via_chain = false
   createPasswordVisible.value = false
   batchInput.value = ''
+  batchViaChain.value = false
   batchParseResult.total = 0
   batchParseResult.valid = 0
   batchParseResult.invalid = 0
@@ -1225,7 +1286,8 @@ const handleBatchCreate = async () => {
 
   submitting.value = true
   try {
-    const result = await adminAPI.proxies.batchCreate(batchParseResult.proxies)
+    const items = batchParseResult.proxies.map(item => ({ ...item, via_chain: batchViaChain.value }))
+    const result = await adminAPI.proxies.batchCreate(items)
     const created = result.created || 0
     const skipped = result.skipped || 0
 
@@ -1266,7 +1328,8 @@ const handleCreateProxy = async () => {
       host: createForm.host.trim(),
       port: createForm.port,
       username: createForm.username.trim() || null,
-      password: createForm.password.trim() || null
+      password: createForm.password.trim() || null,
+      via_chain: createForm.via_chain
     })
     appStore.showSuccess(t('admin.proxies.proxyCreated'))
     closeCreateModal()
@@ -1279,6 +1342,15 @@ const handleCreateProxy = async () => {
   }
 }
 
+const openCreateModal = () => {
+  // 打开"添加代理"前同步 via_chain 默认值：全局翻墙启用 → 默认勾选；未启用 → 默认不勾。
+  // 同时 toggle 在全局未启用时会被 disabled，用户无法绕过。
+  const enabled = chainStore.config.enabled
+  createForm.via_chain = enabled
+  batchViaChain.value = enabled
+  showCreateModal.value = true
+}
+
 const handleEdit = (proxy: Proxy) => {
   editingProxy.value = proxy
   editForm.name = proxy.name
@@ -1288,6 +1360,7 @@ const handleEdit = (proxy: Proxy) => {
   editForm.username = proxy.username || ''
   editForm.password = proxy.password || ''
   editForm.status = proxy.status
+  editForm.via_chain = proxy.via_chain ?? false
   editPasswordVisible.value = false
   editPasswordDirty.value = false
   showEditModal.value = true
@@ -1323,7 +1396,8 @@ const handleUpdateProxy = async () => {
       host: editForm.host.trim(),
       port: editForm.port,
       username: editForm.username.trim() || null,
-      status: editForm.status
+      status: editForm.status,
+      via_chain: editForm.via_chain
     }
 
     // Only include password if user actually modified the field
@@ -1870,6 +1944,7 @@ function closeCopyMenu() {
 }
 
 onMounted(() => {
+  chainStore.init()
   loadProxies()
   document.addEventListener('click', closeCopyMenu)
 })

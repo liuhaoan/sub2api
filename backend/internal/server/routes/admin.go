@@ -373,16 +373,23 @@ func registerProxyRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		proxies.GET("/all", h.Admin.Proxy.GetAll)
 		proxies.GET("/data", h.Admin.Proxy.ExportData)
 		proxies.POST("/data", h.Admin.Proxy.ImportData)
-		proxies.GET("/:id", h.Admin.Proxy.GetByID)
+		proxies.POST("/batch-delete", h.Admin.Proxy.BatchDelete)
+		proxies.POST("/batch", h.Admin.Proxy.BatchCreate)
 		proxies.POST("", h.Admin.Proxy.Create)
+
+		// 翻墙代理链（全局单条配置）——静态路径须在 /:id 参数路径之前注册
+		proxies.GET("/chain", h.Admin.ChainProxy.Get)
+		proxies.PUT("/chain", h.Admin.ChainProxy.Update)
+		proxies.POST("/chain/test", h.Admin.ChainProxy.Test)
+
+		// 以下含参数路由，注册在静态路径之后
+		proxies.GET("/:id", h.Admin.Proxy.GetByID)
 		proxies.PUT("/:id", h.Admin.Proxy.Update)
 		proxies.DELETE("/:id", h.Admin.Proxy.Delete)
 		proxies.POST("/:id/test", h.Admin.Proxy.Test)
 		proxies.POST("/:id/quality-check", h.Admin.Proxy.CheckQuality)
 		proxies.GET("/:id/stats", h.Admin.Proxy.GetStats)
 		proxies.GET("/:id/accounts", h.Admin.Proxy.GetProxyAccounts)
-		proxies.POST("/batch-delete", h.Admin.Proxy.BatchDelete)
-		proxies.POST("/batch", h.Admin.Proxy.BatchCreate)
 	}
 }
 

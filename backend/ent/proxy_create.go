@@ -131,6 +131,20 @@ func (_c *ProxyCreate) SetNillableStatus(v *string) *ProxyCreate {
 	return _c
 }
 
+// SetViaChain sets the "via_chain" field.
+func (_c *ProxyCreate) SetViaChain(v bool) *ProxyCreate {
+	_c.mutation.SetViaChain(v)
+	return _c
+}
+
+// SetNillableViaChain sets the "via_chain" field if the given value is not nil.
+func (_c *ProxyCreate) SetNillableViaChain(v *bool) *ProxyCreate {
+	if v != nil {
+		_c.SetViaChain(*v)
+	}
+	return _c
+}
+
 // AddAccountIDs adds the "accounts" edge to the Account entity by IDs.
 func (_c *ProxyCreate) AddAccountIDs(ids ...int64) *ProxyCreate {
 	_c.mutation.AddAccountIDs(ids...)
@@ -201,6 +215,10 @@ func (_c *ProxyCreate) defaults() error {
 		v := proxy.DefaultStatus
 		_c.mutation.SetStatus(v)
 	}
+	if _, ok := _c.mutation.ViaChain(); !ok {
+		v := proxy.DefaultViaChain
+		_c.mutation.SetViaChain(v)
+	}
 	return nil
 }
 
@@ -256,6 +274,9 @@ func (_c *ProxyCreate) check() error {
 		if err := proxy.StatusValidator(v); err != nil {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "Proxy.status": %w`, err)}
 		}
+	}
+	if _, ok := _c.mutation.ViaChain(); !ok {
+		return &ValidationError{Name: "via_chain", err: errors.New(`ent: missing required field "Proxy.via_chain"`)}
 	}
 	return nil
 }
@@ -323,6 +344,10 @@ func (_c *ProxyCreate) createSpec() (*Proxy, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Status(); ok {
 		_spec.SetField(proxy.FieldStatus, field.TypeString, value)
 		_node.Status = value
+	}
+	if value, ok := _c.mutation.ViaChain(); ok {
+		_spec.SetField(proxy.FieldViaChain, field.TypeBool, value)
+		_node.ViaChain = value
 	}
 	if nodes := _c.mutation.AccountsIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
@@ -524,6 +549,18 @@ func (u *ProxyUpsert) UpdateStatus() *ProxyUpsert {
 	return u
 }
 
+// SetViaChain sets the "via_chain" field.
+func (u *ProxyUpsert) SetViaChain(v bool) *ProxyUpsert {
+	u.Set(proxy.FieldViaChain, v)
+	return u
+}
+
+// UpdateViaChain sets the "via_chain" field to the value that was provided on create.
+func (u *ProxyUpsert) UpdateViaChain() *ProxyUpsert {
+	u.SetExcluded(proxy.FieldViaChain)
+	return u
+}
+
 // UpdateNewValues updates the mutable fields using the new values that were set on create.
 // Using this option is equivalent to using:
 //
@@ -720,6 +757,20 @@ func (u *ProxyUpsertOne) SetStatus(v string) *ProxyUpsertOne {
 func (u *ProxyUpsertOne) UpdateStatus() *ProxyUpsertOne {
 	return u.Update(func(s *ProxyUpsert) {
 		s.UpdateStatus()
+	})
+}
+
+// SetViaChain sets the "via_chain" field.
+func (u *ProxyUpsertOne) SetViaChain(v bool) *ProxyUpsertOne {
+	return u.Update(func(s *ProxyUpsert) {
+		s.SetViaChain(v)
+	})
+}
+
+// UpdateViaChain sets the "via_chain" field to the value that was provided on create.
+func (u *ProxyUpsertOne) UpdateViaChain() *ProxyUpsertOne {
+	return u.Update(func(s *ProxyUpsert) {
+		s.UpdateViaChain()
 	})
 }
 
@@ -1085,6 +1136,20 @@ func (u *ProxyUpsertBulk) SetStatus(v string) *ProxyUpsertBulk {
 func (u *ProxyUpsertBulk) UpdateStatus() *ProxyUpsertBulk {
 	return u.Update(func(s *ProxyUpsert) {
 		s.UpdateStatus()
+	})
+}
+
+// SetViaChain sets the "via_chain" field.
+func (u *ProxyUpsertBulk) SetViaChain(v bool) *ProxyUpsertBulk {
+	return u.Update(func(s *ProxyUpsert) {
+		s.SetViaChain(v)
+	})
+}
+
+// UpdateViaChain sets the "via_chain" field to the value that was provided on create.
+func (u *ProxyUpsertBulk) UpdateViaChain() *ProxyUpsertBulk {
+	return u.Update(func(s *ProxyUpsert) {
+		s.UpdateViaChain()
 	})
 }
 

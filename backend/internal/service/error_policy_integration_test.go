@@ -27,7 +27,7 @@ type epFixedUpstream struct {
 	calls      int
 }
 
-func (u *epFixedUpstream) Do(req *http.Request, proxyURL string, accountID int64, accountConcurrency int) (*http.Response, error) {
+func (u *epFixedUpstream) Do(req *http.Request, proxyURL string, viaChain bool, accountID int64, accountConcurrency int) (*http.Response, error) {
 	u.calls++
 	return &http.Response{
 		StatusCode: u.statusCode,
@@ -36,8 +36,8 @@ func (u *epFixedUpstream) Do(req *http.Request, proxyURL string, accountID int64
 	}, nil
 }
 
-func (u *epFixedUpstream) DoWithTLS(req *http.Request, proxyURL string, accountID int64, accountConcurrency int, profile *tlsfingerprint.Profile) (*http.Response, error) {
-	return u.Do(req, proxyURL, accountID, accountConcurrency)
+func (u *epFixedUpstream) DoWithTLS(req *http.Request, proxyURL string, viaChain bool, accountID int64, accountConcurrency int, profile *tlsfingerprint.Profile) (*http.Response, error) {
+	return u.Do(req, proxyURL, viaChain, accountID, accountConcurrency)
 }
 
 // epAccountRepo records SetTempUnschedulable / SetError calls.

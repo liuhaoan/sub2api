@@ -327,3 +327,29 @@ func (s *ProxyRepoSuite) mustInsertAccount(name string, proxyID *int64) {
 	)
 	s.Require().NoError(err, "insert account")
 }
+
+// --- ViaChain ---
+
+func (s *ProxyRepoSuite) TestProxyRepo_ViaChain_PersistsTrue() {
+	p := &service.Proxy{
+		Name: "exit-1", Protocol: "http", Host: "127.0.0.1", Port: 8080,
+		Status: service.StatusActive, ViaChain: true,
+	}
+	s.Require().NoError(s.repo.Create(s.ctx, p))
+
+	got, err := s.repo.GetByID(s.ctx, p.ID)
+	s.Require().NoError(err)
+	s.Require().True(got.ViaChain)
+}
+
+func (s *ProxyRepoSuite) TestProxyRepo_ViaChain_PersistsFalse() {
+	p := &service.Proxy{
+		Name: "exit-2", Protocol: "socks5", Host: "127.0.0.1", Port: 1080,
+		Status: service.StatusActive, ViaChain: false,
+	}
+	s.Require().NoError(s.repo.Create(s.ctx, p))
+
+	got, err := s.repo.GetByID(s.ctx, p.ID)
+	s.Require().NoError(err)
+	s.Require().False(got.ViaChain)
+}

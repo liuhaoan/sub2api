@@ -52,6 +52,9 @@ func (Proxy) Fields() []ent.Field {
 		field.String("status").
 			MaxLen(20).
 			Default("active"),
+		field.Bool("via_chain").
+			Default(true).
+			Comment("当全局翻墙代理启用时，此出口代理是否经翻墙跳板；为 false 则始终直连出口"),
 	}
 }
 

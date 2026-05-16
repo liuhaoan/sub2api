@@ -3,6 +3,7 @@ package repository
 import (
 	"compress/flate"
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/andybalholm/brotli"
+	"golang.org/x/net/proxy"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
@@ -24,6 +26,12 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
 )
+
+// ChainProxyResolver 在 repo 包定义的最小接口，SettingService 自然满足。
+// 用于 NewHTTPUpstreamWithChain 注入，避免循环依赖。
+type ChainProxyResolver interface {
+	GetChainProxy(ctx context.Context) (*service.ChainProxyConfig, error)
+}
 
 // 默认配置常量
 // 这些值在配置文件未指定时作为回退默认值使用
@@ -68,6 +76,7 @@ type poolSettings struct {
 type upstreamClientEntry struct {
 	client   *http.Client // HTTP 客户端实例
 	proxyKey string       // 代理标识（用于检测代理变更）
+	chainKey string       // 链式跳板指纹；chain 配置变更时此键变化触发 transport 失效
 	poolKey  string       // 连接池配置标识（用于检测配置变更）
 	lastUsed int64        // 最后使用时间戳（纳秒），用于 LRU 淘汰
 	inFlight int64        // 当前进行中的请求数，>0 时不可淘汰
@@ -94,6 +103,8 @@ type httpUpstreamService struct {
 	cfg     *config.Config                  // 全局配置
 	mu      sync.RWMutex                    // 保护 clients map 的读写锁
 	clients map[string]*upstreamClientEntry // 客户端缓存池，key 由隔离策略决定
+	// chainResolver 返回当前生效的全局翻墙代理配置；nil 表示未注入（测试场景或老 wire）。
+	chainResolver func(ctx context.Context) *service.ChainProxyConfig
 }
 
 // NewHTTPUpstream 创建通用 HTTP 上游服务
@@ -111,12 +122,42 @@ func NewHTTPUpstream(cfg *config.Config) service.HTTPUpstream {
 	}
 }
 
+// NewHTTPUpstreamWithChain 为生产场景构造，注入翻墙代理 resolver。
+// settingService 用最小接口 ChainProxyResolver 形式接受，避免循环依赖。
+func NewHTTPUpstreamWithChain(cfg *config.Config, resolver ChainProxyResolver) service.HTTPUpstream {
+	s := &httpUpstreamService{
+		cfg:     cfg,
+		clients: make(map[string]*upstreamClientEntry),
+	}
+	if resolver != nil {
+		s.chainResolver = func(ctx context.Context) *service.ChainProxyConfig {
+			cfg, _ := resolver.GetChainProxy(ctx)
+			return cfg
+		}
+	}
+	return s
+}
+
+// resolveChainURL 根据 viaChain + 当前 chain 配置返回链式 parent URL 与 chainKey。
+// viaChain=false 或 chain 未启用时返回 (nil, "")，下游走单跳老路径。
+func (s *httpUpstreamService) resolveChainURL(ctx context.Context, viaChain bool) (*url.URL, string) {
+	if !viaChain || s.chainResolver == nil {
+		return nil, ""
+	}
+	cfg := s.chainResolver(ctx)
+	if cfg == nil || !cfg.Enabled || cfg.ParsedURL == nil {
+		return nil, ""
+	}
+	return cfg.ParsedURL, cfg.FpHash
+}
+
 // Do 执行 HTTP 请求
 // 根据隔离策略获取或创建客户端，并跟踪请求生命周期
 //
 // 参数:
 //   - req: HTTP 请求对象
 //   - proxyURL: 代理地址，空字符串表示直连
+//   - viaChain: 当全局翻墙代理启用时是否经链式跳板
 //   - accountID: 账户 ID，用于账户级隔离
 //   - accountConcurrency: 账户并发限制，用于动态调整连接池大小
 //
@@ -127,13 +168,15 @@ func NewHTTPUpstream(cfg *config.Config) service.HTTPUpstream {
 // 注意:
 //   - 调用方必须关闭 resp.Body，否则会导致 inFlight 计数泄漏
 //   - inFlight > 0 的客户端不会被淘汰，确保活跃请求不被中断
-func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID int64, accountConcurrency int) (*http.Response, error) {
+func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, viaChain bool, accountID int64, accountConcurrency int) (*http.Response, error) {
 	if err := s.validateRequestHost(req); err != nil {
 		return nil, err
 	}
 
+	chainURL, chainKey := s.resolveChainURL(req.Context(), viaChain)
+
 	// 获取或创建对应的客户端，并标记请求占用
-	entry, err := s.acquireClient(proxyURL, accountID, accountConcurrency)
+	entry, err := s.acquireClient(proxyURL, chainURL, chainKey, accountID, accountConcurrency)
 	if err != nil {
 		return nil, err
 	}
@@ -164,9 +207,10 @@ func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID i
 //
 // profile 为 nil 时不启用 TLS 指纹，行为与 Do 方法相同。
 // profile 非 nil 时使用指定的 Profile 进行 TLS 指纹伪装。
-func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, accountID int64, accountConcurrency int, profile *tlsfingerprint.Profile) (*http.Response, error) {
+// viaChain: 当全局翻墙代理启用时是否经链式跳板。
+func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, viaChain bool, accountID int64, accountConcurrency int, profile *tlsfingerprint.Profile) (*http.Response, error) {
 	if profile == nil {
-		return s.Do(req, proxyURL, accountID, accountConcurrency)
+		return s.Do(req, proxyURL, viaChain, accountID, accountConcurrency)
 	}
 
 	targetHost := ""
@@ -183,7 +227,9 @@ func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, acco
 		return nil, err
 	}
 
-	entry, err := s.acquireClientWithTLS(proxyURL, accountID, accountConcurrency, profile)
+	chainURL, chainKey := s.resolveChainURL(req.Context(), viaChain)
+
+	entry, err := s.acquireClientWithTLS(proxyURL, chainURL, chainKey, accountID, accountConcurrency, profile)
 	if err != nil {
 		slog.Debug("tls_fingerprint_acquire_client_failed", "account_id", accountID, "error", err)
 		return nil, err
@@ -208,20 +254,20 @@ func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, acco
 }
 
 // acquireClientWithTLS 获取或创建带 TLS 指纹的客户端
-func (s *httpUpstreamService) acquireClientWithTLS(proxyURL string, accountID int64, accountConcurrency int, profile *tlsfingerprint.Profile) (*upstreamClientEntry, error) {
-	return s.getClientEntryWithTLS(proxyURL, accountID, accountConcurrency, profile, true, true)
+func (s *httpUpstreamService) acquireClientWithTLS(proxyURL string, chainURL *url.URL, chainKey string, accountID int64, accountConcurrency int, profile *tlsfingerprint.Profile) (*upstreamClientEntry, error) {
+	return s.getClientEntryWithTLS(proxyURL, chainURL, chainKey, accountID, accountConcurrency, profile, true, true)
 }
 
 // getClientEntryWithTLS 获取或创建带 TLS 指纹的客户端条目
 // TLS 指纹客户端使用独立的缓存键，与普通客户端隔离
-func (s *httpUpstreamService) getClientEntryWithTLS(proxyURL string, accountID int64, accountConcurrency int, profile *tlsfingerprint.Profile, markInFlight bool, enforceLimit bool) (*upstreamClientEntry, error) {
+func (s *httpUpstreamService) getClientEntryWithTLS(proxyURL string, chainURL *url.URL, chainKey string, accountID int64, accountConcurrency int, profile *tlsfingerprint.Profile, markInFlight bool, enforceLimit bool) (*upstreamClientEntry, error) {
 	isolation := s.getIsolationMode()
 	proxyKey, parsedProxy, err := normalizeProxyURL(proxyURL)
 	if err != nil {
 		return nil, err
 	}
 	// TLS 指纹客户端使用独立的缓存键，加 "tls:" 前缀
-	cacheKey := "tls:" + buildCacheKey(isolation, proxyKey, accountID)
+	cacheKey := "tls:" + buildCacheKey(isolation, proxyKey, chainKey, accountID)
 	poolKey := s.buildPoolKey(isolation, accountConcurrency) + ":tls"
 
 	now := time.Now()
@@ -229,7 +275,7 @@ func (s *httpUpstreamService) getClientEntryWithTLS(proxyURL string, accountID i
 
 	// 读锁快速路径
 	s.mu.RLock()
-	if entry, ok := s.clients[cacheKey]; ok && s.shouldReuseEntry(entry, isolation, proxyKey, poolKey) {
+	if entry, ok := s.clients[cacheKey]; ok && s.shouldReuseEntry(entry, isolation, proxyKey, chainKey, poolKey) {
 		atomic.StoreInt64(&entry.lastUsed, nowUnix)
 		if markInFlight {
 			atomic.AddInt64(&entry.inFlight, 1)
@@ -243,7 +289,7 @@ func (s *httpUpstreamService) getClientEntryWithTLS(proxyURL string, accountID i
 	// 写锁慢路径
 	s.mu.Lock()
 	if entry, ok := s.clients[cacheKey]; ok {
-		if s.shouldReuseEntry(entry, isolation, proxyKey, poolKey) {
+		if s.shouldReuseEntry(entry, isolation, proxyKey, chainKey, poolKey) {
 			atomic.StoreInt64(&entry.lastUsed, nowUnix)
 			if markInFlight {
 				atomic.AddInt64(&entry.inFlight, 1)
@@ -256,6 +302,7 @@ func (s *httpUpstreamService) getClientEntryWithTLS(proxyURL string, accountID i
 			"account_id", accountID,
 			"cache_key", cacheKey,
 			"proxy_changed", entry.proxyKey != proxyKey,
+			"chain_changed", entry.chainKey != chainKey,
 			"pool_changed", entry.poolKey != poolKey)
 		s.removeClientLocked(cacheKey, entry)
 	}
@@ -274,7 +321,7 @@ func (s *httpUpstreamService) getClientEntryWithTLS(proxyURL string, accountID i
 	// 创建带 TLS 指纹的 Transport
 	slog.Debug("tls_fingerprint_creating_new_client", "account_id", accountID, "cache_key", cacheKey, "proxy", proxyKey)
 	settings := s.resolvePoolSettings(isolation, accountConcurrency)
-	transport, err := buildUpstreamTransportWithTLSFingerprint(settings, parsedProxy, profile)
+	transport, err := buildUpstreamTransportWithTLSFingerprint(settings, chainURL, parsedProxy, profile)
 	if err != nil {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("build TLS fingerprint transport: %w", err)
@@ -288,6 +335,7 @@ func (s *httpUpstreamService) getClientEntryWithTLS(proxyURL string, accountID i
 	entry := &upstreamClientEntry{
 		client:   client,
 		proxyKey: proxyKey,
+		chainKey: chainKey,
 		poolKey:  poolKey,
 	}
 	atomic.StoreInt64(&entry.lastUsed, nowUnix)
@@ -338,8 +386,8 @@ func (s *httpUpstreamService) redirectChecker(req *http.Request, via []*http.Req
 
 // acquireClient 获取或创建客户端，并标记为进行中请求
 // 用于请求路径，避免在获取后被淘汰
-func (s *httpUpstreamService) acquireClient(proxyURL string, accountID int64, accountConcurrency int) (*upstreamClientEntry, error) {
-	return s.getClientEntry(proxyURL, accountID, accountConcurrency, true, true)
+func (s *httpUpstreamService) acquireClient(proxyURL string, chainURL *url.URL, chainKey string, accountID int64, accountConcurrency int) (*upstreamClientEntry, error) {
+	return s.getClientEntry(proxyURL, chainURL, chainKey, accountID, accountConcurrency, true, true)
 }
 
 // getOrCreateClient 获取或创建客户端
@@ -347,6 +395,8 @@ func (s *httpUpstreamService) acquireClient(proxyURL string, accountID int64, ac
 //
 // 参数:
 //   - proxyURL: 代理地址
+//   - chainURL: 链式跳板代理 URL（nil 表示无链式）
+//   - chainKey: 链式配置指纹，用于缓存键区分
 //   - accountID: 账户 ID
 //   - accountConcurrency: 账户并发限制
 //
@@ -357,14 +407,14 @@ func (s *httpUpstreamService) acquireClient(proxyURL string, accountID int64, ac
 //   - proxy: 按代理地址隔离，同一代理共享客户端
 //   - account: 按账户隔离，同一账户共享客户端（代理变更时重建）
 //   - account_proxy: 按账户+代理组合隔离，最细粒度
-func (s *httpUpstreamService) getOrCreateClient(proxyURL string, accountID int64, accountConcurrency int) (*upstreamClientEntry, error) {
-	return s.getClientEntry(proxyURL, accountID, accountConcurrency, false, false)
+func (s *httpUpstreamService) getOrCreateClient(proxyURL string, chainURL *url.URL, chainKey string, accountID int64, accountConcurrency int) (*upstreamClientEntry, error) {
+	return s.getClientEntry(proxyURL, chainURL, chainKey, accountID, accountConcurrency, false, false)
 }
 
 // getClientEntry 获取或创建客户端条目
 // markInFlight=true 时会标记进行中请求，用于请求路径防止被淘汰
 // enforceLimit=true 时会限制客户端数量，超限且无法淘汰时返回错误
-func (s *httpUpstreamService) getClientEntry(proxyURL string, accountID int64, accountConcurrency int, markInFlight bool, enforceLimit bool) (*upstreamClientEntry, error) {
+func (s *httpUpstreamService) getClientEntry(proxyURL string, chainURL *url.URL, chainKey string, accountID int64, accountConcurrency int, markInFlight bool, enforceLimit bool) (*upstreamClientEntry, error) {
 	// 获取隔离模式
 	isolation := s.getIsolationMode()
 	// 标准化代理 URL 并解析
@@ -372,8 +422,8 @@ func (s *httpUpstreamService) getClientEntry(proxyURL string, accountID int64, a
 	if err != nil {
 		return nil, err
 	}
-	// 构建缓存键（根据隔离策略不同）
-	cacheKey := buildCacheKey(isolation, proxyKey, accountID)
+	// 构建缓存键（根据隔离策略不同，包含 chainKey 维度）
+	cacheKey := buildCacheKey(isolation, proxyKey, chainKey, accountID)
 	// 构建连接池配置键（用于检测配置变更）
 	poolKey := s.buildPoolKey(isolation, accountConcurrency)
 
@@ -382,7 +432,7 @@ func (s *httpUpstreamService) getClientEntry(proxyURL string, accountID int64, a
 
 	// 读锁快速路径：命中缓存直接返回，减少锁竞争
 	s.mu.RLock()
-	if entry, ok := s.clients[cacheKey]; ok && s.shouldReuseEntry(entry, isolation, proxyKey, poolKey) {
+	if entry, ok := s.clients[cacheKey]; ok && s.shouldReuseEntry(entry, isolation, proxyKey, chainKey, poolKey) {
 		atomic.StoreInt64(&entry.lastUsed, nowUnix)
 		if markInFlight {
 			atomic.AddInt64(&entry.inFlight, 1)
@@ -395,7 +445,7 @@ func (s *httpUpstreamService) getClientEntry(proxyURL string, accountID int64, a
 	// 写锁慢路径：创建或重建客户端
 	s.mu.Lock()
 	if entry, ok := s.clients[cacheKey]; ok {
-		if s.shouldReuseEntry(entry, isolation, proxyKey, poolKey) {
+		if s.shouldReuseEntry(entry, isolation, proxyKey, chainKey, poolKey) {
 			atomic.StoreInt64(&entry.lastUsed, nowUnix)
 			if markInFlight {
 				atomic.AddInt64(&entry.inFlight, 1)
@@ -419,7 +469,7 @@ func (s *httpUpstreamService) getClientEntry(proxyURL string, accountID int64, a
 
 	// 缓存未命中或需要重建，创建新客户端
 	settings := s.resolvePoolSettings(isolation, accountConcurrency)
-	transport, err := buildUpstreamTransport(settings, parsedProxy)
+	transport, err := buildUpstreamTransportChain(settings, chainURL, parsedProxy)
 	if err != nil {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("build transport: %w", err)
@@ -431,6 +481,7 @@ func (s *httpUpstreamService) getClientEntry(proxyURL string, accountID int64, a
 	entry := &upstreamClientEntry{
 		client:   client,
 		proxyKey: proxyKey,
+		chainKey: chainKey,
 		poolKey:  poolKey,
 	}
 	atomic.StoreInt64(&entry.lastUsed, nowUnix)
@@ -447,12 +498,15 @@ func (s *httpUpstreamService) getClientEntry(proxyURL string, accountID int64, a
 }
 
 // shouldReuseEntry 判断缓存条目是否可复用
-// 若代理或连接池配置发生变化，则需要重建客户端
-func (s *httpUpstreamService) shouldReuseEntry(entry *upstreamClientEntry, isolation, proxyKey, poolKey string) bool {
+// 若代理、链式配置或连接池配置发生变化，则需要重建客户端
+func (s *httpUpstreamService) shouldReuseEntry(entry *upstreamClientEntry, isolation, proxyKey, chainKey, poolKey string) bool {
 	if entry == nil {
 		return false
 	}
 	if isolation == config.ConnectionPoolIsolationAccount && entry.proxyKey != proxyKey {
+		return false
+	}
+	if entry.chainKey != chainKey {
 		return false
 	}
 	if entry.poolKey != poolKey {
@@ -634,11 +688,12 @@ func (s *httpUpstreamService) buildPoolKey(isolation string, accountConcurrency 
 }
 
 // buildCacheKey 构建客户端缓存键
-// 根据隔离策略决定缓存键的组成
+// 根据隔离策略决定缓存键的组成，chainKey 非空时追加链式维度
 //
 // 参数:
 //   - isolation: 隔离模式
 //   - proxyKey: 代理标识
+//   - chainKey: 链式跳板指纹（空表示无链式）
 //   - accountID: 账户 ID
 //
 // 返回:
@@ -648,15 +703,21 @@ func (s *httpUpstreamService) buildPoolKey(isolation string, accountConcurrency 
 //   - proxy 模式: "proxy:{proxyKey}"
 //   - account 模式: "account:{accountID}"
 //   - account_proxy 模式: "account:{accountID}|proxy:{proxyKey}"
-func buildCacheKey(isolation, proxyKey string, accountID int64) string {
+//   - 有 chainKey 时追加: "|chain:{chainKey}"
+func buildCacheKey(isolation, proxyKey, chainKey string, accountID int64) string {
+	var base string
 	switch isolation {
 	case config.ConnectionPoolIsolationAccount:
-		return fmt.Sprintf("account:%d", accountID)
+		base = fmt.Sprintf("account:%d", accountID)
 	case config.ConnectionPoolIsolationAccountProxy:
-		return fmt.Sprintf("account:%d|proxy:%s", accountID, proxyKey)
+		base = fmt.Sprintf("account:%d|proxy:%s", accountID, proxyKey)
 	default:
-		return fmt.Sprintf("proxy:%s", proxyKey)
+		base = fmt.Sprintf("proxy:%s", proxyKey)
 	}
+	if chainKey == "" {
+		return base
+	}
+	return base + "|chain:" + chainKey
 }
 
 // normalizeProxyURL 标准化代理 URL
@@ -773,12 +834,29 @@ func buildUpstreamTransport(settings poolSettings, proxyURL *url.URL) (*http.Tra
 	return transport, nil
 }
 
+// buildUpstreamTransportChain 构造经翻墙跳板的 transport。
+// chainURL=nil 时退化为单跳，与 buildUpstreamTransport 等价。
+func buildUpstreamTransportChain(settings poolSettings, chainURL, exitURL *url.URL) (*http.Transport, error) {
+	transport := &http.Transport{
+		MaxIdleConns:          settings.maxIdleConns,
+		MaxIdleConnsPerHost:   settings.maxIdleConnsPerHost,
+		MaxConnsPerHost:       settings.maxConnsPerHost,
+		IdleConnTimeout:       settings.idleConnTimeout,
+		ResponseHeaderTimeout: settings.responseHeaderTimeout,
+	}
+	if err := proxyutil.ConfigureTransportProxyChain(transport, chainURL, exitURL); err != nil {
+		return nil, err
+	}
+	return transport, nil
+}
+
 // buildUpstreamTransportWithTLSFingerprint 构建带 TLS 指纹伪装的 Transport
 // 使用 utls 库模拟 Claude CLI 的 TLS 指纹
 //
 // 参数:
 //   - settings: 连接池配置
-//   - proxyURL: 代理 URL（nil 表示直连）
+//   - chainURL: 链式跳板代理 URL（nil 表示无链式）
+//   - proxyURL: 出口代理 URL（nil 表示直连）
 //   - profile: TLS 指纹配置
 //
 // 返回:
@@ -789,7 +867,8 @@ func buildUpstreamTransport(settings poolSettings, proxyURL *url.URL) (*http.Tra
 //   - nil/空: 直连，使用 TLSFingerprintDialer
 //   - http/https: HTTP 代理，使用 HTTPProxyDialer（CONNECT 隧道 + utls 握手）
 //   - socks5: SOCKS5 代理，使用 SOCKS5ProxyDialer（SOCKS5 隧道 + utls 握手）
-func buildUpstreamTransportWithTLSFingerprint(settings poolSettings, proxyURL *url.URL, profile *tlsfingerprint.Profile) (*http.Transport, error) {
+//   - chainURL 非 nil: 先经 chain 跳板，再用 WithParentDialer 注入到 TLS-FP dialer
+func buildUpstreamTransportWithTLSFingerprint(settings poolSettings, chainURL, proxyURL *url.URL, profile *tlsfingerprint.Profile) (*http.Transport, error) {
 	transport := &http.Transport{
 		MaxIdleConns:          settings.maxIdleConns,
 		MaxIdleConnsPerHost:   settings.maxIdleConnsPerHost,
@@ -800,6 +879,37 @@ func buildUpstreamTransportWithTLSFingerprint(settings poolSettings, proxyURL *u
 		ForceAttemptHTTP2: false,
 	}
 
+	// 链式 + 出口都存在：让 TLS-FP dialer 通过 chainURL 拨向 exitURL，再做 utls 握手
+	if chainURL != nil && proxyURL != nil {
+		var parent proxy.ContextDialer
+		var err error
+		switch strings.ToLower(chainURL.Scheme) {
+		case "socks5", "socks5h":
+			parent, err = proxyutil.MakeSOCKS5ContextDialer(chainURL)
+		case "http", "https":
+			parent, err = proxyutil.MakeHTTPConnectContextDialer(chainURL)
+		default:
+			return nil, fmt.Errorf("tls fingerprint chain: unsupported chain scheme: %s", chainURL.Scheme)
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch strings.ToLower(proxyURL.Scheme) {
+		case "socks5", "socks5h":
+			slog.Debug("tls_fingerprint_chain_socks5", "chain", chainURL.Host, "exit", proxyURL.Host)
+			d := tlsfingerprint.NewSOCKS5ProxyDialer(profile, proxyURL, tlsfingerprint.WithParentDialer(parent))
+			transport.DialTLSContext = d.DialTLSContext
+		case "http", "https":
+			slog.Debug("tls_fingerprint_chain_http", "chain", chainURL.Host, "exit", proxyURL.Host)
+			d := tlsfingerprint.NewHTTPProxyDialer(profile, proxyURL, tlsfingerprint.WithParentDialer(parent))
+			transport.DialTLSContext = d.DialTLSContext
+		default:
+			return nil, fmt.Errorf("tls fingerprint chain: unsupported exit scheme: %s", proxyURL.Scheme)
+		}
+		return transport, nil
+	}
+
+	// 老路径（chainURL=nil）：保持现状
 	// 根据代理类型选择合适的 TLS 指纹 Dialer
 	if proxyURL == nil {
 		// 直连：使用 TLSFingerprintDialer

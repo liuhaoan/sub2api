@@ -16,6 +16,7 @@ type Proxy struct {
 	Username  string
 	Password  string
 	Status    string
+	ViaChain  bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -33,6 +34,12 @@ func (p *Proxy) URL() string {
 		u.User = url.UserPassword(p.Username, p.Password)
 	}
 	return u.String()
+}
+
+// ViaChainOf 返回出口代理是否参与全局翻墙跳板；nil 安全。
+// 调用方在调 HTTPUpstream.Do/DoWithTLS 时用它推导 viaChain 实参。
+func ViaChainOf(p *Proxy) bool {
+	return p != nil && p.ViaChain
 }
 
 type ProxyWithAccountCount struct {

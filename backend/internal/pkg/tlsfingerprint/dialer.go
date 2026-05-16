@@ -43,6 +43,7 @@ type Dialer struct {
 type HTTPProxyDialer struct {
 	profile  *Profile
 	proxyURL *url.URL
+	opts     *dialerOpts
 }
 
 // SOCKS5ProxyDialer creates TLS connections through SOCKS5 proxies with custom fingerprints.
@@ -50,6 +51,39 @@ type HTTPProxyDialer struct {
 type SOCKS5ProxyDialer struct {
 	profile  *Profile
 	proxyURL *url.URL
+	opts     *dialerOpts
+}
+
+// DialerOption 可选地配置 HTTPProxyDialer / SOCKS5ProxyDialer 的行为。
+type DialerOption func(*dialerOpts)
+
+type dialerOpts struct {
+	parent proxy.ContextDialer // 用于拨向 hop（出口代理）的底层 dialer；resolveDialerOpts 保证非 nil（缺省走 defaultNetDialer 直连）
+}
+
+// WithParentDialer 注入用于拨向出口代理（hop）的父 dialer。
+// 翻墙代理链式跳板场景下，父 dialer 已经包含了 chain 跳跃逻辑，
+// 这里只负责"从父 dialer 出口的位置"拨到 hop 自身。
+func WithParentDialer(d proxy.ContextDialer) DialerOption {
+	return func(o *dialerOpts) { o.parent = d }
+}
+
+func resolveDialerOpts(opts []DialerOption) *dialerOpts {
+	o := &dialerOpts{}
+	for _, fn := range opts {
+		fn(o)
+	}
+	if o.parent == nil {
+		o.parent = defaultNetDialer{}
+	}
+	return o
+}
+
+// defaultNetDialer 是空的 functional options 时的回退：直连。
+type defaultNetDialer struct{}
+
+func (defaultNetDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, network, addr)
 }
 
 // Default TLS fingerprint values captured from Claude Code (Node.js 24.x)
@@ -128,14 +162,14 @@ func NewDialer(profile *Profile, baseDialer func(ctx context.Context, network, a
 
 // NewHTTPProxyDialer creates a new TLS fingerprint dialer that works through HTTP/HTTPS proxies.
 // It establishes a CONNECT tunnel before performing TLS handshake with custom fingerprint.
-func NewHTTPProxyDialer(profile *Profile, proxyURL *url.URL) *HTTPProxyDialer {
-	return &HTTPProxyDialer{profile: profile, proxyURL: proxyURL}
+func NewHTTPProxyDialer(profile *Profile, proxyURL *url.URL, opts ...DialerOption) *HTTPProxyDialer {
+	return &HTTPProxyDialer{profile: profile, proxyURL: proxyURL, opts: resolveDialerOpts(opts)}
 }
 
 // NewSOCKS5ProxyDialer creates a new TLS fingerprint dialer that works through SOCKS5 proxies.
 // It establishes a SOCKS5 tunnel before performing TLS handshake with custom fingerprint.
-func NewSOCKS5ProxyDialer(profile *Profile, proxyURL *url.URL) *SOCKS5ProxyDialer {
-	return &SOCKS5ProxyDialer{profile: profile, proxyURL: proxyURL}
+func NewSOCKS5ProxyDialer(profile *Profile, proxyURL *url.URL, opts ...DialerOption) *SOCKS5ProxyDialer {
+	return &SOCKS5ProxyDialer{profile: profile, proxyURL: proxyURL, opts: resolveDialerOpts(opts)}
 }
 
 // DialTLSContext establishes a TLS connection through SOCKS5 proxy with the configured fingerprint.
@@ -160,7 +194,10 @@ func (d *SOCKS5ProxyDialer) DialTLSContext(ctx context.Context, network, addr st
 		proxyAddr = net.JoinHostPort(d.proxyURL.Hostname(), "1080") // Default SOCKS5 port
 	}
 
-	socksDialer, err := proxy.SOCKS5("tcp", proxyAddr, auth, proxy.Direct)
+	// proxy.SOCKS5 的 forward 参数是 proxy.Dialer（无 ctx 版本）；
+	// 包一层把当前 ctx 透传给 parent.DialContext。
+	forward := socks5ForwardDialer{ctx: ctx, parent: d.opts.parent}
+	socksDialer, err := proxy.SOCKS5("tcp", proxyAddr, auth, forward)
 	if err != nil {
 		slog.Debug("tls_fingerprint_socks5_dialer_failed", "error", err)
 		return nil, fmt.Errorf("create SOCKS5 dialer: %w", err)
@@ -197,8 +234,7 @@ func (d *HTTPProxyDialer) DialTLSContext(ctx context.Context, network, addr stri
 		}
 	}
 
-	dialer := &net.Dialer{}
-	conn, err := dialer.DialContext(ctx, "tcp", proxyAddr)
+	conn, err := d.opts.parent.DialContext(ctx, "tcp", proxyAddr)
 	if err != nil {
 		slog.Debug("tls_fingerprint_http_proxy_connect_failed", "error", err)
 		return nil, fmt.Errorf("connect to proxy: %w", err)
@@ -463,4 +499,17 @@ func toUint8s(vals []uint16) []uint8 {
 		out[i] = uint8(v)
 	}
 	return out
+}
+
+// socks5ForwardDialer 把 ContextDialer 包装为 proxy.Dialer 提供给 proxy.SOCKS5 用，
+// 同时把 SOCKS5ProxyDialer.DialTLSContext 当时的 ctx 传递下去。
+// 注意：因为 proxy.Dialer.Dial 没有 ctx 入参，这里用闭包形式只在 DialTLSContext 内部短暂使用，
+// 不要把 socks5ForwardDialer 暴露到结构体长生命周期字段里。
+type socks5ForwardDialer struct {
+	ctx    context.Context
+	parent proxy.ContextDialer
+}
+
+func (s socks5ForwardDialer) Dial(network, addr string) (net.Conn, error) {
+	return s.parent.DialContext(s.ctx, network, addr)
 }

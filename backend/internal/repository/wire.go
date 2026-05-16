@@ -136,7 +136,7 @@ var ProviderSet = wire.NewSet(
 	NewProxyExitInfoProber,
 	NewClaudeUsageFetcher,
 	NewClaudeOAuthClient,
-	NewHTTPUpstream,
+	ProvideHTTPUpstream,
 	NewOpenAIOAuthClient,
 	NewGeminiOAuthClient,
 	NewGeminiCliCodeAssistClient,
@@ -146,6 +146,11 @@ var ProviderSet = wire.NewSet(
 	ProvideSQLDB,
 	ProvideRedis,
 )
+
+// ProvideHTTPUpstream 为 Wire 提供 HTTPUpstream，注入 SettingService 作为 ChainProxyResolver。
+func ProvideHTTPUpstream(cfg *config.Config, ss *service.SettingService) service.HTTPUpstream {
+	return NewHTTPUpstreamWithChain(cfg, ss)
+}
 
 // ProvideEnt 为依赖注入提供 Ent 客户端。
 //

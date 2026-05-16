@@ -415,6 +415,7 @@ func ProxyFromService(p *service.Proxy) *Proxy {
 		Port:      p.Port,
 		Username:  p.Username,
 		Status:    p.Status,
+		ViaChain:  p.ViaChain,
 		CreatedAt: p.CreatedAt,
 		UpdatedAt: p.UpdatedAt,
 	}

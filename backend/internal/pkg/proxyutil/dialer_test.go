@@ -202,3 +202,29 @@ func TestConfigureTransportProxy_SpecialCharsInPassword(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigureTransportProxyChain_NilParentFallsBack(t *testing.T) {
+	transport := &http.Transport{}
+	exit, _ := url.Parse("http://exit.example.com:8080")
+	err := ConfigureTransportProxyChain(transport, nil, exit)
+	require.NoError(t, err)
+	require.NotNil(t, transport.Proxy, "parent==nil 时退化为单跳，transport.Proxy 应被设置")
+}
+
+func TestConfigureTransportProxyChain_BothNilDirect(t *testing.T) {
+	transport := &http.Transport{}
+	err := ConfigureTransportProxyChain(transport, nil, nil)
+	require.NoError(t, err)
+	require.Nil(t, transport.Proxy, "parent 与 exit 都 nil 时为直连，transport.Proxy 应保持 nil")
+	require.Nil(t, transport.DialContext)
+}
+
+func TestConfigureTransportProxyChain_BothSetUsesDialContext(t *testing.T) {
+	transport := &http.Transport{}
+	parent, _ := url.Parse("socks5://127.0.0.1:1080")
+	exit, _ := url.Parse("socks5://127.0.0.1:1081")
+	err := ConfigureTransportProxyChain(transport, parent, exit)
+	require.NoError(t, err)
+	require.Nil(t, transport.Proxy, "chain 启用时必须由 DialContext 接管，transport.Proxy 必须为 nil 防止 Go 走自带的代理路径")
+	require.NotNil(t, transport.DialContext)
+}
